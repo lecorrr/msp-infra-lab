@@ -1,0 +1,6 @@
+{% for vlan in routeros_vlans %}
+- name: vlan{{ vlan.id }}-{{ vlan.name }}
+  interface: {{ routeros_bridge }}
+  vlan-id: {{ vlan.id }}
+  comment: "msp: {{ vlan.name }}"
+{% endfor %}

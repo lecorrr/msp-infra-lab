@@ -1,0 +1,9 @@
+---
+# Stands in for the internet: forwards between the three sites' public /30s, knows nothing of
+# their private networks.
+linux_forwarding: true
+linux_lab_routes: []
+linux_interfaces:
+  - {name: eth1, address: 203.0.113.1/30}
+  - {name: eth2, address: 203.0.113.5/30}
+  - {name: eth3, address: 203.0.113.9/30}

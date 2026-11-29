@@ -1,0 +1,4 @@
+- {list: MSP_MGMT, address: "{{ msp_monitoring_ip.rsplit('.', 1)[0] }}.0/24", comment: "msp: MSP operations"}
+{% for net in msp_hq_networks %}
+- {list: MSP_NETS, address: "{{ net }}", comment: "msp: MSP networks"}
+{% endfor %}

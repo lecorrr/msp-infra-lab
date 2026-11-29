@@ -1,0 +1,18 @@
+---
+- name: Base system settings
+  ansible.builtin.import_tasks: base.yml
+
+- name: Interfaces, VLANs and addresses
+  ansible.builtin.import_tasks: interfaces.yml
+
+- name: DHCP for client VLANs
+  ansible.builtin.import_tasks: dhcp.yml
+
+- name: WireGuard to the MSP hub
+  ansible.builtin.import_tasks: wireguard.yml
+
+- name: Addresses and routes
+  ansible.builtin.import_tasks: routing.yml
+
+- name: Firewall and NAT
+  ansible.builtin.import_tasks: firewall.yml

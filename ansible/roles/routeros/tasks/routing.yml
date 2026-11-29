@@ -1,0 +1,19 @@
+---
+- name: IP addresses (the management address on ether1 is left alone)
+  community.routeros.api_modify:
+    path: ip address
+    handle_absent_entries: remove
+    restrict:
+      - field: interface
+        values: ["{{ routeros_mgmt_interface }}"]
+        invert: true
+    data: "{{ query('ansible.builtin.template', 'addresses.yml.j2') | first | from_yaml }}"
+
+- name: Static routes
+  community.routeros.api_modify:
+    path: ip route
+    handle_absent_entries: remove
+    restrict:
+      - field: comment
+        regex: "^msp: "
+    data: "{{ query('ansible.builtin.template', 'routes.yml.j2') | first | from_yaml }}"

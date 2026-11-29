@@ -1,0 +1,3 @@
+---
+linux_interfaces:
+  - {name: eth1, address: 10.20.20.32/24, gateway: 10.20.20.1}

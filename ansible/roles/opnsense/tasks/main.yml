@@ -1,0 +1,65 @@
+---
+- name: Create an API key over SSH on first run
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python | dirname }}/msptools"
+      - opnsense-bootstrap
+      - --inventory
+      - "{{ inventory_file }}"
+      - --known-hosts
+      - "{{ lab_secrets_dir }}/known_hosts"
+      - --accept-new-host-keys
+      - --host
+      - "{{ inventory_hostname }}"
+      - --password-env
+      - OPNSENSE_SSH_PASSWORD
+      - --out
+      - "{{ opnsense_api_key_file }}"
+    creates: "{{ opnsense_api_key_file }}"
+  environment:
+    OPNSENSE_SSH_PASSWORD: "{{ opnsense_root_password }}"
+
+- name: Wait until the API answers with the key
+  ansible.builtin.uri:
+    url: "{{ opnsense_api_url }}/api/core/firmware/status"
+    url_username: "{{ (lookup('ansible.builtin.file', opnsense_api_key_file) | from_json).key }}"
+    url_password: "{{ (lookup('ansible.builtin.file', opnsense_api_key_file) | from_json).secret }}"
+    force_basic_auth: true
+    validate_certs: "{{ opnsense_validate_certs }}"
+    ca_path: "{{ opnsense_ca_file or omit }}"
+  register: opnsense_api_status
+  until: opnsense_api_status.status == 200
+  retries: 20
+  delay: 5
+  no_log: true
+
+- name: Render the desired state
+  ansible.builtin.copy:
+    dest: "{{ opnsense_spec_file }}"
+    content: "{{ lookup('ansible.builtin.template', 'spec.yml.j2') | from_yaml | to_nice_json }}\n"
+    mode: "0600"
+
+- name: Apply the desired state through the API
+  ansible.builtin.command:
+    argv: "{{ opnsense_apply_argv + opnsense_apply_tls + (['--dry-run'] if ansible_check_mode else []) }}"
+  vars:
+    opnsense_apply_tls: >-
+      {{ ['--ca', opnsense_ca_file] if opnsense_ca_file
+         else ([] if opnsense_validate_certs else ['--insecure']) }}
+    opnsense_apply_argv:
+      - "{{ ansible_playbook_python | dirname }}/msptools"
+      - opnsense-apply
+      - --url
+      - "{{ opnsense_api_url }}"
+      - --key-file
+      - "{{ opnsense_api_key_file }}"
+      - --spec
+      - "{{ opnsense_spec_file }}"
+      - --json
+  register: opnsense_apply_result
+  changed_when: (opnsense_apply_result.stdout | from_json).changed
+  check_mode: false
+
+- name: Show what the applier changed
+  ansible.builtin.debug:
+    msg: "{{ (opnsense_apply_result.stdout | from_json).changes }}"

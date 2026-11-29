@@ -1,0 +1,35 @@
+---
+# Addressing plan and shared facts. Roles and playbooks read these; nothing else
+# hardcodes an address.
+lab_secrets_dir: "{{ inventory_dir }}/../../../lab/.secrets"
+lab_artifacts_dir: "{{ inventory_dir }}/../../../lab/artifacts"
+
+msp_mgmt_subnet: 172.30.30.0/24
+msp_hq_networks: [10.10.0.0/16]
+msp_monitoring_ip: 10.10.10.10
+msp_backup_ip: 10.10.10.20
+msp_ntp_server: 10.10.10.10
+msp_dns_upstream: [203.0.113.1]
+
+msp_wireguard:
+  interface: wg-msp
+  subnet: 10.255.0.0/24
+  port: 51820
+  hub: hq-rtr
+  hub_endpoint: 203.0.113.2
+  keepalive_s: 25
+  members:
+    hq-rtr: {address: 10.255.0.1, networks: [10.10.0.0/16]}
+    sitea-rtr: {address: 10.255.0.2, networks: [10.20.0.0/16]}
+    siteb-fw: {address: 10.255.0.3, networks: [10.30.0.0/16]}
+
+msp_sites:
+  hq: {networks: [10.10.0.0/16], edge: hq-rtr}
+  sitea: {networks: [10.20.0.0/16], edge: sitea-rtr}
+  siteb: {networks: [10.30.0.0/16], edge: siteb-fw}
+
+# Application tier at client site A.
+app_database: appdb
+app_db_primary: sitea-db1
+app_db_replica: sitea-db2
+app_backends: [sitea-app1, sitea-app2]

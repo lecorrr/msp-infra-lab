@@ -1,0 +1,3 @@
+---
+linux_firewall_allow:
+  - {port: 80, sources: [10.20.20.10], comment: web from the load balancer}

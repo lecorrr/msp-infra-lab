@@ -1,0 +1,6 @@
+---
+- name: Edge routers
+  ansible.builtin.import_playbook: routers.yml
+
+- name: Client firewalls
+  ansible.builtin.import_playbook: firewalls.yml

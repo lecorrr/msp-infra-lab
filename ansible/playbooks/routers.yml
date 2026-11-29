@@ -1,0 +1,13 @@
+---
+- name: MikroTik edge routers
+  hosts: routeros
+  gather_facts: false
+  module_defaults:
+    group/community.routeros.api:
+      hostname: "{{ ansible_host }}"
+      username: "{{ routeros_user }}"
+      password: "{{ routeros_password }}"
+      tls: "{{ routeros_api_tls }}"
+      port: "{{ routeros_api_port }}"
+  roles:
+    - routeros

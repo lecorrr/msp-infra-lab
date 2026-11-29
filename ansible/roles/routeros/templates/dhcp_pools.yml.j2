@@ -1,0 +1,5 @@
+{% for vlan in routeros_vlans if vlan.dhcp is defined %}
+- name: pool-{{ vlan.name }}
+  ranges: {{ vlan.dhcp.range }}
+  comment: "msp: {{ vlan.name }}"
+{% endfor %}

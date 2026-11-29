@@ -1,0 +1,31 @@
+---
+- name: Create WireGuard key pairs once on the control node
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python | dirname }}/msptools"
+      - wg-key
+      - --dir
+      - "{{ lab_secrets_dir }}/wireguard"
+      - "{{ item }}"
+  loop: "{{ msp_wireguard.members.keys() | list }}"
+  register: routeros_wg_keys
+  changed_when: (routeros_wg_keys.stdout | from_json)[item].created
+  run_once: true
+  delegate_to: localhost
+
+- name: WireGuard interface
+  community.routeros.api_modify:
+    path: interface wireguard
+    handle_absent_entries: remove
+    data:
+      - name: "{{ msp_wireguard.interface }}"
+        listen-port: "{{ msp_wireguard.port }}"
+        mtu: 1420
+        private-key: "{{ lookup('ansible.builtin.file', lab_secrets_dir + '/wireguard/' + inventory_hostname + '.key') }}"
+        comment: "msp: tunnel to MSP"
+
+- name: WireGuard peers
+  community.routeros.api_modify:
+    path: interface wireguard peers
+    handle_absent_entries: remove
+    data: "{{ query('ansible.builtin.template', 'wireguard_peers.yml.j2') | first | from_yaml }}"

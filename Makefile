@@ -2,7 +2,7 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 
-.PHONY: install check lint types test
+.PHONY: install check lint types test ansible-lint
 
 install:
 	uv sync --locked
@@ -10,6 +10,7 @@ install:
 lint:
 	uv run ruff format --check .
 	uv run ruff check .
+	uv run yamllint --strict .
 
 types:
 	uv run mypy
@@ -17,4 +18,7 @@ types:
 test:
 	uv run pytest --cov
 
-check: lint types test
+ansible-lint:
+	cd ansible && uv run ansible-lint playbooks/site.yml
+
+check: lint types test ansible-lint

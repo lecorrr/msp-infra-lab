@@ -1,0 +1,7 @@
+{% for vlan in routeros_vlans %}
+- bridge: {{ routeros_bridge }}
+  vlan-ids: "{{ vlan.id }}"
+  tagged: {{ routeros_bridge }}
+  untagged: "{{ vlan.ports | join(',') }}"
+  comment: "msp: {{ vlan.name }}"
+{% endfor %}

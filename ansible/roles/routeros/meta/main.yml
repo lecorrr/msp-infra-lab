@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  author: lecor
+  description: MikroTik RouterOS edge router for an MSP site (VLANs, DHCP, NAT, firewall, WireGuard)
+  license: MIT
+  min_ansible_version: "2.18"
+  platforms:
+    - name: GenericLinux
+      versions: [all]
+dependencies: []

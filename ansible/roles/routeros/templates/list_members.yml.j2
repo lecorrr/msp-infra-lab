@@ -1,0 +1,6 @@
+- {list: WAN, interface: {{ routeros_wan.interface }}}
+- {list: MGMT, interface: {{ routeros_mgmt_interface }}}
+- {list: VPN, interface: {{ msp_wireguard.interface }}}
+{% for vlan in routeros_vlans %}
+- {list: LAN, interface: vlan{{ vlan.id }}-{{ vlan.name }}}
+{% endfor %}

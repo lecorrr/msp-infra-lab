@@ -1,0 +1,18 @@
+{% set wg = msp_wireguard %}
+{% set prefix = wg.subnet.split('/')[1] %}
+{% if inventory_hostname == wg.hub %}
+{% for name, member in wg.members.items() if name != wg.hub %}
+- interface: {{ wg.interface }}
+  public-key: "{{ lookup('ansible.builtin.file', lab_secrets_dir + '/wireguard/' + name + '.pub') }}"
+  allowed-address: "{{ ([member.address + '/32'] + member.networks) | join(',') }}"
+  comment: "msp: {{ name }}"
+{% endfor %}
+{% else %}
+- interface: {{ wg.interface }}
+  public-key: "{{ lookup('ansible.builtin.file', lab_secrets_dir + '/wireguard/' + wg.hub + '.pub') }}"
+  allowed-address: "{{ ([wg.subnet] + msp_hq_networks) | join(',') }}"
+  endpoint-address: {{ wg.hub_endpoint }}
+  endpoint-port: {{ wg.port }}
+  persistent-keepalive: {{ wg.keepalive_s }}s
+  comment: "msp: hub {{ wg.hub }}"
+{% endif %}

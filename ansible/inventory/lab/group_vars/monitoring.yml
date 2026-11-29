@@ -1,0 +1,7 @@
+---
+linux_chrony_server: true
+linux_firewall_allow:
+  - {port: 3000, sources: ["{{ msp_mgmt_subnet }}", 10.10.0.0/16], comment: grafana}
+  - {port: 9090, sources: ["{{ msp_mgmt_subnet }}", 10.10.0.0/16], comment: prometheus}
+  - {port: 9093, sources: ["{{ msp_mgmt_subnet }}"], comment: alertmanager}
+  - {port: 123, proto: udp, sources: [10.0.0.0/8], comment: ntp for sites}

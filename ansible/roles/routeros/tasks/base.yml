@@ -1,0 +1,49 @@
+---
+- name: Set the router identity
+  community.routeros.api_modify:
+    path: system identity
+    data:
+      - name: "{{ inventory_hostname }}"
+
+- name: Restrict management services
+  community.routeros.api_modify:
+    path: ip service
+    handle_absent_entries: ignore
+    data:
+      - {name: api, disabled: false, address: "{{ routeros_admin_sources }}"}
+      - {name: ssh, disabled: false, address: "{{ routeros_admin_sources }}"}
+      - {name: winbox, disabled: false, address: "{{ routeros_admin_sources }}"}
+      - {name: api-ssl, disabled: true}
+      - {name: ftp, disabled: true}
+      - {name: telnet, disabled: true}
+      - {name: www, disabled: true}
+      - {name: www-ssl, disabled: true}
+  vars:
+    routeros_admin_sources: "{{ (routeros_mgmt_sources + ['10.10.10.0/24']) | join(',') }}"
+
+- name: Enable SNMP
+  community.routeros.api_modify:
+    path: snmp
+    data:
+      - enabled: true
+        contact: "{{ routeros_snmp_contact }}"
+        location: "{{ routeros_snmp_location }}"
+
+- name: Read-only SNMP community for the monitoring server; default community off
+  community.routeros.api_modify:
+    path: snmp community
+    handle_absent_entries: ignore
+    data:
+      - name: "{{ routeros_snmp_community }}"
+        addresses: "{{ msp_monitoring_ip }}/32"
+        read-access: true
+        write-access: false
+      - name: public
+        disabled: true
+
+- name: Time from the MSP NTP server
+  community.routeros.api_modify:
+    path: system ntp client
+    data:
+      - enabled: true
+        servers: "{{ msp_ntp_server }}"

@@ -1,0 +1,6 @@
+---
+- name: OPNsense client firewalls
+  hosts: opnsense
+  gather_facts: false
+  roles:
+    - opnsense

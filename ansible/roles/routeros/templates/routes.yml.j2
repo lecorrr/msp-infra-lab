@@ -1,0 +1,19 @@
+- dst-address: 0.0.0.0/0
+  gateway: {{ routeros_wan.gateway }}
+  comment: "msp: default via ISP"
+{% set wg = msp_wireguard %}
+{% if inventory_hostname == wg.hub %}
+{% for name, member in wg.members.items() if name != wg.hub %}
+{% for net in member.networks %}
+- dst-address: {{ net }}
+  gateway: {{ wg.interface }}
+  comment: "msp: {{ name }} via tunnel"
+{% endfor %}
+{% endfor %}
+{% else %}
+{% for net in msp_hq_networks %}
+- dst-address: {{ net }}
+  gateway: {{ wg.interface }}
+  comment: "msp: MSP HQ via tunnel"
+{% endfor %}
+{% endif %}

@@ -1,0 +1,4 @@
+---
+linux_firewall_allow:
+  - {port: 80, sources: [10.20.10.0/24, 10.10.0.0/16], comment: web from staff and MSP}
+  - {port: 8405, sources: ["{{ msp_monitoring_ip }}"], comment: haproxy metrics}

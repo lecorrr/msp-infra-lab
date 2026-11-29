@@ -1,0 +1,15 @@
+---
+routeros_wan: {interface: ether2, address: 203.0.113.6/30, gateway: 203.0.113.5}
+routeros_vlans:
+  - id: 10
+    name: users
+    address: 10.20.10.1/24
+    ports: [ether3]
+    dhcp: {range: 10.20.10.100-10.20.10.199, lease_time: 1h}
+  - id: 20
+    name: servers
+    address: 10.20.20.1/24
+    ports: [ether4, ether5, ether6, ether7, ether8]
+# Inter-VLAN exceptions to the default deny: staff reach the web tier only.
+routeros_forward_allow:
+  - {comment: users to web, src: 10.20.10.0/24, dst: 10.20.20.10, protocol: tcp, ports: "80,443"}

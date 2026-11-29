@@ -1,0 +1,71 @@
+{% set wg = msp_wireguard %}
+{% set me = wg.members[inventory_hostname] %}
+interfaces:
+  - identifier: wan
+    settings:
+      type4: staticv4
+      ipaddr: {{ opnsense_wan.address }}
+      # Lab WAN addresses come from 203.0.113.0/24 (TEST-NET-3), which the bogon list blocks.
+      blockpriv: false
+      blockbogons: false
+  - device: {{ opnsense_lan.device }}
+    settings:
+      descr: {{ opnsense_lan.name }}
+      enable: true
+      type4: staticv4
+      ipaddr: {{ opnsense_lan.address }}
+gateways:
+  - name: WAN_GW
+    settings:
+      interface: wan
+      ipprotocol: inet
+      gateway: {{ opnsense_wan.gateway }}
+      defaultgw: true
+      monitor_disable: true
+interface_upstreams:
+  wan: WAN_GW
+wireguard_enabled: true
+wireguard_peers:
+  - name: {{ wg.hub }}
+    settings:
+      pubkey: "{{ lookup('ansible.builtin.file', lab_secrets_dir + '/wireguard/' + wg.hub + '.pub') }}"
+      tunneladdress: {{ ([wg.subnet] + msp_hq_networks) | to_json }}
+      serveraddress: {{ wg.hub_endpoint }}
+      serverport: {{ wg.port }}
+      keepalive: {{ wg.keepalive_s }}
+wireguard_servers:
+  - name: {{ wg.interface }}
+    settings:
+      privkey: "{{ lookup('ansible.builtin.file', lab_secrets_dir + '/wireguard/' + inventory_hostname + '.key') }}"
+      pubkey: "{{ lookup('ansible.builtin.file', lab_secrets_dir + '/wireguard/' + inventory_hostname + '.pub') }}"
+      port: {{ wg.port }}
+      tunneladdress: {{ me.address }}/{{ wg.subnet.split('/')[1] }}
+    peers: [{{ wg.hub }}]
+rules:
+  - description: "msp: site LAN to anywhere"
+    settings:
+      interface: "@{{ opnsense_lan.device }}"
+      direction: in
+      action: pass
+      ipprotocol: inet
+      protocol: any
+      source_net: "@{{ opnsense_lan.device }}"
+      destination_net: any
+  - description: "msp: MSP to site LAN"
+    settings:
+      interface: wireguard
+      direction: in
+      action: pass
+      ipprotocol: inet
+      protocol: any
+      source_net: {{ msp_hq_networks | join(',') }}
+      destination_net: "@{{ opnsense_lan.device }}"
+  - description: "msp: MSP ping firewall"
+    settings:
+      interface: wireguard
+      direction: in
+      action: pass
+      ipprotocol: inet
+      protocol: ICMP
+      source_net: {{ msp_hq_networks | join(',') }}
+      destination_net: any

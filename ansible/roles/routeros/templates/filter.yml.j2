@@ -1,0 +1,33 @@
+{#
+  Default deny in both chains. Order matters: established traffic first, then the
+  explicit allows, then a logged drop. The hub additionally keeps client sites apart.
+#}
+{% set wg = msp_wireguard %}
+{% set is_hub = inventory_hostname == wg.hub %}
+{% set has_dhcp = routeros_vlans | selectattr('dhcp', 'defined') | list | length > 0 %}
+- {chain: input, action: accept, connection-state: "established,related,untracked", comment: "msp: input established"}
+- {chain: input, action: drop, connection-state: invalid, comment: "msp: input invalid"}
+- {chain: input, action: accept, protocol: icmp, comment: "msp: input icmp"}
+- {chain: input, action: accept, in-interface-list: MGMT, comment: "msp: input management port"}
+- {chain: input, action: accept, src-address-list: MSP_MGMT, comment: "msp: input MSP operations"}
+{% if is_hub %}
+- {chain: input, action: accept, protocol: udp, dst-port: "{{ wg.port }}", in-interface-list: WAN, comment: "msp: input wireguard"}
+{% endif %}
+{% if has_dhcp %}
+- {chain: input, action: accept, protocol: udp, dst-port: "67", in-interface-list: LAN, comment: "msp: input dhcp"}
+{% endif %}
+- {chain: input, action: drop, log: true, log-prefix: "in-drop", comment: "msp: input drop rest"}
+- {chain: forward, action: accept, connection-state: "established,related,untracked", comment: "msp: forward established"}
+- {chain: forward, action: drop, connection-state: invalid, comment: "msp: forward invalid"}
+{% if is_hub %}
+- {chain: forward, action: drop, in-interface-list: VPN, out-interface-list: VPN, log: true, log-prefix: "site-isolation", comment: "msp: forward keep client sites apart"}
+- {chain: forward, action: accept, in-interface-list: LAN, out-interface-list: VPN, comment: "msp: forward HQ to client sites"}
+- {chain: forward, action: accept, in-interface-list: VPN, protocol: udp, dst-address: "{{ msp_ntp_server }}", dst-port: "123", comment: "msp: forward NTP from sites"}
+{% else %}
+- {chain: forward, action: accept, in-interface-list: VPN, src-address-list: MSP_NETS, out-interface-list: LAN, comment: "msp: forward MSP to site"}
+{% endif %}
+{% for rule in routeros_forward_allow %}
+- {chain: forward, action: accept, src-address: "{{ rule.src }}", dst-address: "{{ rule.dst }}", protocol: {{ rule.protocol }}, dst-port: "{{ rule.ports }}", comment: "msp: forward {{ rule.comment }}"}
+{% endfor %}
+- {chain: forward, action: accept, in-interface-list: LAN, out-interface-list: WAN, comment: "msp: forward LAN to internet"}
+- {chain: forward, action: drop, log: true, log-prefix: "fwd-drop", comment: "msp: forward drop rest"}

@@ -1,0 +1,9 @@
+{% for vlan in routeros_vlans %}
+{% for port in vlan.ports %}
+- bridge: {{ routeros_bridge }}
+  interface: {{ port }}
+  pvid: {{ vlan.id }}
+  frame-types: admit-only-untagged-and-priority-tagged
+  comment: "msp: {{ vlan.name }} access port"
+{% endfor %}
+{% endfor %}

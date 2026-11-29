@@ -1,0 +1,4 @@
+---
+# Address from the router's DHCP server on the USERS VLAN; routes stay static.
+linux_interfaces:
+  - {name: eth1, dhcp: true, gateway: 10.20.10.1}

@@ -1,0 +1,5 @@
+---
+routeros_bridge: br-lan
+routeros_forward_allow: []
+routeros_snmp_location: "{{ inventory_hostname }}"
+routeros_snmp_contact: noc@msp.example

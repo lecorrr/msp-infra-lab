@@ -1,0 +1,6 @@
+---
+postgresql_version: 17
+linux_firewall_allow:
+  - {port: 5432, sources: [10.20.20.31, 10.20.20.32], comment: replication between nodes}
+  - {port: 5432, sources: ["{{ msp_backup_ip }}"], comment: backups from HQ}
+  - {port: 9187, sources: ["{{ msp_monitoring_ip }}"], comment: postgres metrics}

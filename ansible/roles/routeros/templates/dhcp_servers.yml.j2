@@ -1,0 +1,7 @@
+{% for vlan in routeros_vlans if vlan.dhcp is defined %}
+- name: dhcp-{{ vlan.name }}
+  interface: vlan{{ vlan.id }}-{{ vlan.name }}
+  address-pool: pool-{{ vlan.name }}
+  lease-time: {{ vlan.dhcp.lease_time }}
+  comment: "msp: {{ vlan.name }}"
+{% endfor %}

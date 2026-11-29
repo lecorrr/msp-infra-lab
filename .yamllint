@@ -1,0 +1,17 @@
+---
+extends: default
+ignore: |
+  .venv/
+  lab/.secrets/
+  lab/.build/
+  lab/artifacts/
+  ansible/roles/*/templates/
+rules:
+  line-length: {max: 160}
+  document-start: disable
+  truthy: {allowed-values: ["true", "false"], check-keys: false}
+  comments: {min-spaces-from-content: 1}
+  comments-indentation: disable
+  braces: {max-spaces-inside: 1}
+  brackets: {max-spaces-inside: 1}
+  octal-values: {forbid-implicit-octal: true, forbid-explicit-octal: true}

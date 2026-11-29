@@ -1,0 +1,14 @@
+---
+# RouterOS is driven through its API from the control node.
+ansible_connection: local
+ansible_python_interpreter: "{{ ansible_playbook_python }}"
+# Lab bootstrap credentials set by containerlab. In production these come from Ansible Vault.
+routeros_user: admin
+routeros_password: admin
+# Plain API (8728) on the management network only; production uses api-ssl with a certificate.
+routeros_api_tls: false
+routeros_api_port: 8728
+routeros_mgmt_interface: ether1
+# Source address the containerlab management NAT presents to the router.
+routeros_mgmt_sources: [172.31.255.28/30]
+routeros_snmp_community: "{{ lookup('ansible.builtin.password', lab_secrets_dir + '/snmp_community', length=20, chars=['ascii_letters', 'digits']) }}"

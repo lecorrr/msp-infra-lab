@@ -1,0 +1,24 @@
+---
+- name: Address lists
+  community.routeros.api_modify:
+    path: ip firewall address-list
+    handle_absent_entries: remove
+    data: "{{ query('ansible.builtin.template', 'address_lists.yml.j2') | first | from_yaml }}"
+
+- name: Filter rules, in this exact order
+  community.routeros.api_modify:
+    path: ip firewall filter
+    handle_absent_entries: remove
+    ensure_order: true
+    data: "{{ query('ansible.builtin.template', 'filter.yml.j2') | first | from_yaml }}"
+
+- name: Outbound NAT
+  community.routeros.api_modify:
+    path: ip firewall nat
+    handle_absent_entries: remove
+    ensure_order: true
+    data:
+      - chain: srcnat
+        action: masquerade
+        out-interface-list: WAN
+        comment: "msp: outbound NAT"

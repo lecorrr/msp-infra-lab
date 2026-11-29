@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  author: lecor
+  description: OPNsense firewall for a client site, configured through the REST API
+  license: MIT
+  min_ansible_version: "2.18"
+  platforms:
+    - name: FreeBSD
+      versions: [all]
+dependencies: []

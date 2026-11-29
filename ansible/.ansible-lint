@@ -1,0 +1,9 @@
+---
+profile: production
+exclude_paths:
+  - ../.venv
+  - ../lab/.secrets
+skip_list:
+  # Roles are local to this repository and not published to Galaxy.
+  - meta-no-tags
+  - galaxy[no-changelog]

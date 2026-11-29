@@ -1,0 +1,54 @@
+---
+- name: Interface lists used by the firewall
+  community.routeros.api_modify:
+    path: interface list
+    handle_absent_entries: ignore
+    data:
+      - {name: WAN}
+      - {name: LAN}
+      - {name: VPN}
+      - {name: MGMT}
+
+- name: LAN bridge with VLAN filtering
+  community.routeros.api_modify:
+    path: interface bridge
+    handle_absent_entries: remove
+    data:
+      - name: "{{ routeros_bridge }}"
+        vlan-filtering: true
+        comment: "msp: LAN bridge"
+
+- name: Access ports, one untagged VLAN each
+  community.routeros.api_modify:
+    path: interface bridge port
+    handle_absent_entries: remove
+    data: "{{ query('ansible.builtin.template', 'bridge_ports.yml.j2') | first | from_yaml }}"
+
+- name: Bridge VLAN table
+  community.routeros.api_modify:
+    path: interface bridge vlan
+    handle_absent_entries: remove
+    data: "{{ query('ansible.builtin.template', 'bridge_vlans.yml.j2') | first | from_yaml }}"
+
+- name: VLAN interfaces
+  community.routeros.api_modify:
+    path: interface vlan
+    handle_absent_entries: remove
+    data: "{{ query('ansible.builtin.template', 'vlan_interfaces.yml.j2') | first | from_yaml }}"
+
+- name: Interface list members
+  community.routeros.api_modify:
+    path: interface list member
+    handle_absent_entries: remove
+    data: "{{ query('ansible.builtin.template', 'list_members.yml.j2') | first | from_yaml }}"
+
+- name: Limit neighbour discovery and MAC access to the management port
+  community.routeros.api_modify:
+    path: "{{ item.path }}"
+    data: ["{{ item.data }}"]
+  loop:
+    - {path: ip neighbor discovery-settings, data: {discover-interface-list: MGMT}}
+    - {path: tool mac-server, data: {allowed-interface-list: none}}
+    - {path: tool mac-server mac-winbox, data: {allowed-interface-list: MGMT}}
+  loop_control:
+    label: "{{ item.path }}"

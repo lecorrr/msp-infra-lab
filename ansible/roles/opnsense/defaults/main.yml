@@ -1,0 +1,6 @@
+---
+# Lab firewalls use the appliance's self-signed certificate. In production point
+# opnsense_ca_file at the CA that signed the web GUI certificate.
+opnsense_validate_certs: false
+opnsense_ca_file: ""
+opnsense_spec_file: "{{ lab_secrets_dir }}/opnsense-{{ inventory_hostname }}-spec.json"

@@ -1,0 +1,11 @@
+- address: {{ routeros_wan.address }}
+  interface: {{ routeros_wan.interface }}
+  comment: "msp: WAN"
+- address: {{ msp_wireguard.members[inventory_hostname].address }}/{{ msp_wireguard.subnet.split('/')[1] }}
+  interface: {{ msp_wireguard.interface }}
+  comment: "msp: tunnel"
+{% for vlan in routeros_vlans %}
+- address: {{ vlan.address }}
+  interface: vlan{{ vlan.id }}-{{ vlan.name }}
+  comment: "msp: {{ vlan.name }} gateway"
+{% endfor %}

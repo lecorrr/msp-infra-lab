@@ -1,0 +1,99 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ROUTEROS_VERSION: "7.23.5"
+  OPNSENSE_RELEASE: "26.7"
+  CONTAINERLAB_VERSION: "0.83.0"
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked
+      - run: make check
+
+  lab:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+          save-cache: false
+      - run: uv sync --locked
+
+      - name: Enable KVM for the router and firewall VMs
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Install containerlab and image tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q qemu-utils unzip bzip2
+          bash -c "$(curl -fsSL https://get.containerlab.dev)" -- -v "$CONTAINERLAB_VERSION"
+
+      - name: Cache downloaded router and firewall images
+        uses: actions/cache@v4
+        with:
+          path: lab/.build/*.bz2
+          key: images-${{ env.ROUTEROS_VERSION }}-${{ env.OPNSENSE_RELEASE }}
+
+      - name: Build lab images
+        run: make lab-images
+
+      - name: Deploy the lab
+        run: make lab-up
+
+      - name: Configure everything with Ansible
+        run: make lab-configure
+
+      - name: Second run changes nothing
+        run: make lab-idempotency
+
+      - name: Network policy matrix
+        run: make lab-test
+
+      - name: Router configuration backup
+        run: make lab-backup
+
+      - name: Database failover drill
+        run: make lab-drill
+
+      - name: Collect node logs
+        if: failure()
+        run: |
+          mkdir -p lab/artifacts/node-logs
+          for c in $(docker ps -a --filter label=containerlab=msp --format '{{.Names}}'); do
+            docker logs --tail 200 "$c" > "lab/artifacts/node-logs/$c.log" 2>&1 || true
+          done
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-reports
+          path: lab/artifacts/
+          if-no-files-found: ignore
+
+      - name: Tear down
+        if: always()
+        run: make lab-down || true

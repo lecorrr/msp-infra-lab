@@ -1,0 +1,61 @@
+# Architecture
+
+## Sites and addressing
+
+The plan lives in `ansible/inventory/lab/group_vars/all.yml` and the host_vars next to it;
+`tests/unit/test_lab_contract.py` checks that the containerlab topology matches it.
+
+| Site | Network | Edge | Segments |
+|---|---|---|---|
+| MSP HQ | 10.10.0.0/16 | hq-rtr (RouterOS) | VLAN 10 servers 10.10.10.0/24: hq-mon .10, hq-backup .20 |
+| Client A | 10.20.0.0/16 | sitea-rtr (RouterOS) | VLAN 10 users 10.20.10.0/24 (DHCP .100-.199); VLAN 20 servers 10.20.20.0/24: lb .10, app1 .21, app2 .22, db1 .31, db2 .32 |
+| Client B | 10.30.0.0/16 | siteb-fw (OPNsense) | LAN 10.30.10.0/24: pc .50 |
+| Tunnels | 10.255.0.0/24 | WireGuard, UDP 51820 | hq .1 (hub), sitea .2, siteb .3 |
+| ISP | 203.0.113.0/24 | isp | /30 per site: hq .2, sitea .6, siteb .10 |
+| Management | 172.30.30.0/24 | containerlab | out-of-band; Ansible and msptools only |
+
+## Traffic policy
+
+Every row is a check in `tests/network/matrix.yml`.
+
+| From | To | Result | Enforced by |
+|---|---|---|---|
+| Client staff | Internet | allowed, NAT | site edge |
+| Client A staff | Client A web tier (LB only) | allowed | sitea-rtr inter-VLAN rule |
+| Client A staff | App servers, database | denied | sitea-rtr default deny |
+| Client A | Client B, and back | denied | hq-rtr isolation rule, no spoke routes |
+| Clients | MSP HQ LAN | denied | spoke and hub forward chains |
+| MSP HQ | Client networks | allowed | hub, spoke and OPNsense rules |
+| MSP monitoring | Client databases | denied | nftables on the database hosts |
+| MSP backup server | Client A replica, 5432 | allowed | nftables and pg_hba |
+| Internet | Router and firewall management | denied | input chains, OPNsense WAN default |
+
+## Design decisions
+
+- **Hub-and-spoke WireGuard.** Client sites have only the MSP routes, and the hub drops
+  spoke-to-spoke traffic, so one compromised client cannot reach another.
+- **Declarative router config.** `api_modify` with `handle_absent_entries: remove` and
+  `ensure_order` makes the inventory the full description of firewall, NAT, VLANs and routes;
+  anything added by hand is removed on the next run and shows up first in the
+  `routeros-backup` drift report.
+- **OPNsense over its API.** The applier matches objects by name, updates only differing fields
+  and applies each subsystem before the next phase depends on it, so OPNsense validates
+  every change. The API key is created once over SSH with OPNsense's own user model.
+- **Monitoring over the tunnels.** Prometheus reaches clients the way an engineer would, so a
+  broken tunnel shows up as `SiteTunnelDown` and failed scrapes, not as silence.
+- **Backups from the replica, pulled to HQ.** The primary carries no backup load, backups
+  leave the client site, and each run publishes its result for the `BackupStale` and
+  `BackupFailed` alerts.
+- **Proof, not intent.** The policy matrix, the idempotency run and the failover drill run in CI
+  against the real network operating systems.
+
+## Lab versus production
+
+| Lab | Production |
+|---|---|
+| `admin/admin` on CHR, `root/opnsense` on OPNsense | Named accounts; passwords and keys in Ansible Vault |
+| RouterOS API on 8728 over the management network | `api-ssl` (8729) with a certificate, `routeros_api_tls: true` |
+| OPNsense self-signed certificate, `--insecure` | CA-signed GUI certificate, `opnsense_ca_file` |
+| `accept-new` host keys in a disposable known_hosts | Pinned host keys from provisioning |
+| Chrony with `-x` (containers share the host clock) | Chrony steers the clock |
+| Generated secrets in `lab/.secrets/` | Vault or a secrets manager |

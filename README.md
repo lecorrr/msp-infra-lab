@@ -1,3 +1,87 @@
 # msp-infra-lab
 
-Operations tooling and infrastructure code for a multi-site MSP lab. Work in progress.
+[![ci](https://github.com/lecorrr/msp-infra-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/lecorrr/msp-infra-lab/actions/workflows/ci.yml)
+
+A managed service provider's infrastructure as code: an HQ and two client sites on real
+MikroTik RouterOS and OPNsense, joined by WireGuard, with servers, monitoring, backups and a
+tested network policy. Everything is built by Ansible, and CI runs the whole lab on every push.
+
+```mermaid
+flowchart LR
+  subgraph HQ["MSP HQ 10.10.0.0/16"]
+    hqr["hq-rtr<br/>MikroTik CHR<br/>WireGuard hub"]
+    mon["hq-mon<br/>Prometheus, Grafana,<br/>Alertmanager, NTP"]
+    bak["hq-backup<br/>nightly dumps"]
+  end
+  subgraph A["Client A 10.20.0.0/16"]
+    ar["sitea-rtr<br/>MikroTik CHR"]
+    lb["HAProxy"] --> app1["app1"] & app2["app2"]
+    db1["PostgreSQL primary"] -->|streaming| db2["replica"]
+    pc["staff PC (DHCP)"]
+  end
+  subgraph B["Client B 10.30.0.0/16"]
+    fw["siteb-fw<br/>OPNsense"]
+    pcb["staff PC"]
+  end
+  isp(("ISP"))
+  hqr --- isp --- ar
+  isp --- fw
+  hqr -. WireGuard .- ar
+  hqr -. WireGuard .- fw
+```
+
+## What it shows
+
+| Area | Implementation |
+|---|---|
+| MikroTik | VLAN-filtering bridge, DHCP, NAT, default-deny firewall with exact rule order, WireGuard, SNMP, restricted services; all through `community.routeros.api_modify` |
+| OPNsense | Interfaces, gateway, outbound NAT, WireGuard and rules through the REST API with an idempotent desired-state applier (`msptools opnsense-apply`) |
+| Multi-site | Hub-and-spoke WireGuard; HQ reaches every client, clients cannot reach each other or HQ |
+| Linux | nftables host firewalls, SSH hardening, chrony, node_exporter, systemd units; Debian 13 |
+| Services | HAProxy with health checks in front of two Nginx nodes; PostgreSQL 17 primary and streaming replica |
+| Monitoring | Prometheus over the tunnels: node, HAProxy, PostgreSQL, SNMP from routers, ICMP and HTTP probes; alert rules linked to runbooks; Grafana dashboard |
+| Backup and DR | Nightly `pg_dump` from the replica to HQ with verification, retention and a staleness alert; scripted failover drill that measures RTO and RPO |
+| Config management | RouterOS exports versioned in git with drift reports (`msptools routeros-backup`) |
+| Verification | 24 allow/deny checks run from inside the network (`tests/network/matrix.yml`); a second Ansible run must change nothing |
+
+## Running the lab
+
+Needs a Linux host with KVM, Docker, [containerlab](https://containerlab.dev) 0.83+,
+[uv](https://docs.astral.sh/uv/), `qemu-utils`, about 8 GB of free RAM and 15 GB of disk.
+
+```bash
+make install       # Python tools, Ansible and linters from uv.lock
+make lab-images    # MikroTik CHR 7.23.5 and OPNsense 26.7 from the vendors' own images
+make lab-all       # deploy, configure, verify idempotency, policy matrix, backups, failover drill
+make lab-down
+```
+
+The steps of `lab-all` can be run one at a time (`lab-up`, `lab-configure`, `lab-idempotency`,
+`lab-test`, `lab-backup`, `lab-drill`). Reports land in `lab/artifacts/`. Grafana is on
+`http://172.30.30.12:3000` (user `admin`, password in `lab/.secrets/grafana_admin`).
+
+## Development
+
+```bash
+make check         # ruff, yamllint, shellcheck, mypy --strict, pytest (coverage floor), ansible-lint (production)
+```
+
+| Path | Contents |
+|---|---|
+| `ansible/` | Inventory with the addressing plan, playbooks and roles |
+| `src/msptools/` | Operations tooling: router backups, OPNsense applier, policy matrix, failover drill, WireGuard keys |
+| `lab/` | containerlab topology, image builds, scripts |
+| `tests/` | Unit tests, lab contract tests, network policy matrix |
+| `docs/` | [Architecture](docs/architecture.md) and [runbooks](docs/runbooks/) |
+
+## Lab shortcuts
+
+These are deliberate and limited to the lab; [docs/architecture.md](docs/architecture.md#lab-versus-production)
+lists what changes in production: default appliance credentials, the RouterOS API without TLS
+on the management network, a self-signed OPNsense certificate and secrets kept in
+`lab/.secrets/` instead of Ansible Vault. The free CHR licence limits each interface to 1 Mbit/s,
+which is plenty for the lab.
+
+## License
+
+MIT

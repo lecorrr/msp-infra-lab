@@ -1,0 +1,206 @@
+"""Each subcommand end to end against fakes: argument wiring, output and exit codes."""
+
+from __future__ import annotations
+
+import json
+import socket
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from fakes import SPEC, Cluster, FakeOpnsense
+from helpers import FIXTURES, ROOT, FakeRunner, fail, ok
+
+from msptools import cli, opnsense
+from msptools.errors import RemoteError
+from msptools.ssh import CommandResult, Runner, SshRunner, SshTarget
+
+INVENTORY = str(ROOT / "ansible" / "inventory" / "lab" / "hosts.yml")
+EXPORT = (FIXTURES / "routeros" / "sitea-rtr.rsc").read_text(encoding="utf-8")
+
+
+def _ssh_args(tmp_path: Path) -> list[str]:
+    return ["-i", INVENTORY, "--known-hosts", str(tmp_path / "kh"), "--accept-new-host-keys"]
+
+
+def _use_runners(monkeypatch: pytest.MonkeyPatch, make: Any) -> list[SshTarget]:
+    seen: list[SshTarget] = []
+
+    def factory(args: Any) -> Any:
+        def build(target: SshTarget) -> Runner:
+            seen.append(target)
+            runner: Runner = make(target)
+            return runner
+
+        return build
+
+    monkeypatch.setattr(cli, "_factory", factory)
+    return seen
+
+
+def test_routeros_backup_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen = _use_runners(monkeypatch, lambda t: FakeRunner(lambda c: ok(c, EXPORT)))
+    args = ["routeros-backup", *_ssh_args(tmp_path), "--repo", str(tmp_path / "repo")]
+
+    assert cli.main(args) == cli.EXIT_OK
+    assert {t.name for t in seen} == {"hq-rtr", "sitea-rtr"}
+    assert {(t.username, t.password) for t in seen} == {("admin", "admin")}
+    assert "new" in capsys.readouterr().out
+    assert (tmp_path / "repo" / "sitea-rtr.rsc").exists()
+
+
+def test_routeros_backup_drift_exit_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    exports = iter([EXPORT, EXPORT, EXPORT.replace("1h", "8h"), EXPORT.replace("1h", "8h")])
+    _use_runners(monkeypatch, lambda t: FakeRunner(lambda c: ok(c, next(exports))))
+    args = [
+        "routeros-backup",
+        *_ssh_args(tmp_path),
+        "--repo",
+        str(tmp_path / "r"),
+        "--fail-on-drift",
+    ]
+    assert cli.main(args) == cli.EXIT_OK
+    assert cli.main([*args, "--show-diff"]) == cli.EXIT_FAILED
+
+
+def test_routeros_backup_reports_unreachable_router(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _use_runners(monkeypatch, lambda t: FakeRunner(lambda c: fail(c, "timed out")))
+    args = ["routeros-backup", *_ssh_args(tmp_path), "--repo", str(tmp_path / "r")]
+    assert cli.main(args) == cli.EXIT_FAILED
+
+
+def test_reachability_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _use_runners(monkeypatch, lambda t: FakeRunner(lambda c: fail(c, "", 1)))
+    args = [
+        "reachability",
+        *_ssh_args(tmp_path),
+        "--key",
+        str(tmp_path / "k"),
+        "--matrix",
+        str(ROOT / "tests/network/matrix.yml"),
+    ]
+
+    assert cli.main(args) == cli.EXIT_FAILED
+    out = capsys.readouterr().out
+    assert "MISMATCH" in out
+    assert "site A cannot reach site B" in out
+
+
+def test_dr_drill_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cluster = Cluster()
+    names = {"10.20.20.31": "db1", "172.30.30.26": "db1", "172.30.30.27": "db2"}
+    _use_runners(monkeypatch, lambda t: cluster.runner(names[t.address]))
+    monkeypatch.setattr("msptools.drill.time.sleep", lambda s: None)
+    args = [
+        "dr-drill",
+        *_ssh_args(tmp_path),
+        "--key",
+        str(tmp_path / "k"),
+        "--primary",
+        "sitea-db1",
+        "--replica",
+        "sitea-db2",
+        "--report-dir",
+        str(tmp_path / "out"),
+    ]
+
+    assert cli.main(args) == cli.EXIT_OK
+    report = json.loads((tmp_path / "out" / "failover-drill.json").read_text(encoding="utf-8"))
+    assert report["passed"] is True
+    assert (tmp_path / "out" / "failover-drill.md").exists()
+
+
+def test_opnsense_apply_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeOpnsense()
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps(SPEC), encoding="utf-8")
+    key = tmp_path / "key.json"
+    opnsense.write_api_key(key, "k", "s")
+    verify_values: list[bool | str] = []
+
+    def build_client(
+        url: str, key_file: Path, *, verify: bool | str, timeout_s: float = 30
+    ) -> httpx.Client:
+        verify_values.append(verify)
+        return httpx.Client(transport=httpx.MockTransport(fake.handle), base_url=url)
+
+    monkeypatch.setattr(opnsense, "build_client", build_client)
+    base = ["opnsense-apply", "--url", "https://fw", "--key-file", str(key), "--spec", str(spec)]
+
+    assert cli.main([*base, "--insecure", "--json"]) == cli.EXIT_OK
+    assert json.loads(capsys.readouterr().out)["changed"] is True
+    assert cli.main([*base, "--ca", str(key)]) == cli.EXIT_OK
+    assert capsys.readouterr().out.strip() == "no changes"
+    assert verify_values == [False, str(key)]
+
+
+def test_opnsense_bootstrap_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen = _use_runners(
+        monkeypatch, lambda t: FakeRunner(lambda c: ok(c, '{"key": "a", "secret": "b"}'))
+    )
+    out = tmp_path / "fw.json"
+    args = [
+        "opnsense-bootstrap",
+        *_ssh_args(tmp_path),
+        "--host",
+        "siteb-fw",
+        "--password-env",
+        "FW_PW",
+        "--out",
+        str(out),
+    ]
+
+    monkeypatch.delenv("FW_PW", raising=False)
+    assert cli.main(args) == cli.EXIT_USAGE
+    monkeypatch.setenv("FW_PW", "opnsense")
+    assert cli.main(args) == cli.EXIT_OK
+    assert opnsense.read_api_key(out) == ("a", "b")
+    assert (seen[0].username, seen[0].password) == ("root", "opnsense")
+    assert cli.main(args) == cli.EXIT_OK
+    assert "key exists" in capsys.readouterr().out
+    assert len(seen) == 1
+
+
+def _closed_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port: int = probe.getsockname()[1]
+    return port
+
+
+def test_ssh_runner_names_the_host_when_connection_fails(tmp_path: Path) -> None:
+    target = SshTarget("r1", "127.0.0.1", "admin", port=_closed_port(), password="x")
+    runner = SshRunner(target, known_hosts=tmp_path / "kh", policy="accept-new", timeout_s=2)
+    with pytest.raises(RemoteError, match=r"r1 \(127\.0\.0\.1:\d+\): ssh failed"), runner:
+        pass
+    assert (tmp_path / "kh").exists()
+
+
+def test_ssh_runner_outside_context_is_refused(tmp_path: Path) -> None:
+    runner = SshRunner(SshTarget("r1", "127.0.0.1", "admin"), known_hosts=tmp_path / "kh")
+    with pytest.raises(RemoteError, match="outside its context manager"):
+        runner.run("true")
+
+
+def test_real_factory_builds_ssh_runners(tmp_path: Path) -> None:
+    import argparse
+
+    args = argparse.Namespace(known_hosts=tmp_path / "kh", accept_new_host_keys=False)
+    runner = cli._factory(args)(SshTarget("r1", "127.0.0.1", "admin"))
+    assert isinstance(runner, SshRunner)
+
+
+def test_command_result_ok() -> None:
+    assert CommandResult("x", 0, "", "").ok
+    assert not CommandResult("x", 2, "", "").ok

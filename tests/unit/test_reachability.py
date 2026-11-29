@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import FakeRunner, fail, ok
+from helpers import ROOT, FakeRunner, fail, ok
 
 from msptools import reachability as rc
 from msptools.errors import ConfigError, RemoteError
@@ -148,6 +148,14 @@ def test_unreachable_source_is_an_error_not_a_deny() -> None:
     text = rc.render(list(outcomes.values()))
     assert "mon to db: mon: ssh failed: timed out" in text
     assert text.endswith("2/4 checks as expected")
+
+
+def test_lab_matrix_is_valid_and_has_isolation_checks() -> None:
+    matrix = rc.load_matrix(ROOT / "tests" / "network" / "matrix.yml")
+    deny = [c for c in matrix.checks if c.expect == "deny"]
+    assert any(
+        c.source.startswith("sitea") and c.target and c.target.startswith("10.30.") for c in deny
+    )
 
 
 @pytest.mark.parametrize(

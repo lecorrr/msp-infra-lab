@@ -1,0 +1,54 @@
+# MSP lab: HQ and two client sites joined by a stand-in ISP.
+# Addresses here must match ansible/inventory/lab; tests/unit/test_lab_contract.py checks it.
+name: msp
+
+mgmt:
+  network: msp-mgmt
+  ipv4-subnet: 172.30.30.0/24
+
+topology:
+  kinds:
+    mikrotik_ros:
+      image: vrnetlab/mikrotik_routeros:${ROUTEROS_VERSION:=7.23.5}
+    generic_vm:
+      image: vrnetlab/opnsense:${OPNSENSE_RELEASE:=26.7}.0
+    linux:
+      image: msp-lab/debian:trixie
+      binds:
+        - .secrets/id_ed25519.pub:/etc/msp/authorized_key:ro
+      tmpfs:
+        /run: "rw,nosuid,nodev,mode=755"
+        /run/lock: "rw,nosuid,nodev"
+        /tmp: "rw,nosuid,nodev"
+
+  nodes:
+    isp: {kind: linux, mgmt-ipv4: 172.30.30.2}
+
+    hq-rtr: {kind: mikrotik_ros, mgmt-ipv4: 172.30.30.11}
+    hq-mon: {kind: linux, mgmt-ipv4: 172.30.30.12}
+    hq-backup: {kind: linux, mgmt-ipv4: 172.30.30.13}
+
+    sitea-rtr: {kind: mikrotik_ros, mgmt-ipv4: 172.30.30.21}
+    sitea-pc: {kind: linux, mgmt-ipv4: 172.30.30.22}
+    sitea-lb: {kind: linux, mgmt-ipv4: 172.30.30.23}
+    sitea-app1: {kind: linux, mgmt-ipv4: 172.30.30.24}
+    sitea-app2: {kind: linux, mgmt-ipv4: 172.30.30.25}
+    sitea-db1: {kind: linux, mgmt-ipv4: 172.30.30.26}
+    sitea-db2: {kind: linux, mgmt-ipv4: 172.30.30.27}
+
+    siteb-fw: {kind: generic_vm, mgmt-ipv4: 172.30.30.31}
+    siteb-pc: {kind: linux, mgmt-ipv4: 172.30.30.32}
+
+  links:
+    - endpoints: ["isp:eth1", "hq-rtr:ether2"]
+    - endpoints: ["isp:eth2", "sitea-rtr:ether2"]
+    - endpoints: ["isp:eth3", "siteb-fw:eth1"]
+    - endpoints: ["hq-rtr:ether3", "hq-mon:eth1"]
+    - endpoints: ["hq-rtr:ether4", "hq-backup:eth1"]
+    - endpoints: ["sitea-rtr:ether3", "sitea-pc:eth1"]
+    - endpoints: ["sitea-rtr:ether4", "sitea-lb:eth1"]
+    - endpoints: ["sitea-rtr:ether5", "sitea-app1:eth1"]
+    - endpoints: ["sitea-rtr:ether6", "sitea-app2:eth1"]
+    - endpoints: ["sitea-rtr:ether7", "sitea-db1:eth1"]
+    - endpoints: ["sitea-rtr:ether8", "sitea-db2:eth1"]
+    - endpoints: ["siteb-fw:eth2", "siteb-pc:eth1"]

@@ -1,0 +1,12 @@
+[Unit]
+Description=Per-container host keys and the Ansible user's authorized key
+Before=ssh.service
+ConditionPathExists=/etc/msp/authorized_key
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/msp-firstboot
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

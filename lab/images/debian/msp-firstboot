@@ -1,0 +1,7 @@
+#!/bin/sh
+# Host keys are generated per container rather than baked into the image, and the public key
+# is copied rather than bind-mounted so sshd's ownership checks pass whatever the host uid is.
+set -eu
+ssh-keygen -A
+install -d -m 0700 -o ansible -g ansible /home/ansible/.ssh
+install -m 0600 -o ansible -g ansible /etc/msp/authorized_key /home/ansible/.ssh/authorized_keys

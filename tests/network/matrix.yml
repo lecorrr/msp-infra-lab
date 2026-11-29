@@ -1,0 +1,37 @@
+# Network policy, tested from inside the lab with `make lab-test`.
+# Every rule in the design has a check here; deny checks prove isolation, not just reachability.
+timeout_s: 3
+checks:
+  # Client site A users
+  - {name: site A users reach the internet through NAT, from: sitea-pc, probe: icmp, target: 203.0.113.1, expect: allow}
+  - {name: site A users reach the web tier, from: sitea-pc, probe: http, url: "http://10.20.20.10/", contains: client app, expect: allow}
+  - {name: site A users cannot bypass the load balancer, from: sitea-pc, probe: tcp, target: 10.20.20.21, port: 80, expect: deny}
+  - {name: site A users cannot reach the database, from: sitea-pc, probe: tcp, target: 10.20.20.31, port: 5432, expect: deny}
+  - {name: site A cannot reach site B, from: sitea-pc, probe: icmp, target: 10.30.10.50, expect: deny}
+  - {name: site A cannot reach the MSP LAN, from: sitea-pc, probe: icmp, target: 10.10.10.10, expect: deny}
+
+  # Client site B (OPNsense)
+  - {name: site B reaches the internet through NAT, from: siteb-pc, probe: icmp, target: 203.0.113.1, expect: allow}
+  - {name: site B cannot reach site A, from: siteb-pc, probe: icmp, target: 10.20.20.10, expect: deny}
+  - {name: site B cannot reach the site A web tier, from: siteb-pc, probe: tcp, target: 10.20.20.10, port: 80, expect: deny}
+  - {name: site B cannot reach the MSP LAN, from: siteb-pc, probe: icmp, target: 10.10.10.10, expect: deny}
+
+  # MSP operations reach into both sites over WireGuard
+  - {name: MSP reaches the site A tunnel address, from: hq-mon, probe: icmp, target: 10.255.0.2, expect: allow}
+  - {name: MSP reaches the site B tunnel address, from: hq-mon, probe: icmp, target: 10.255.0.3, expect: allow}
+  - {name: MSP reaches the site A application, from: hq-mon, probe: http, url: "http://10.20.20.10/", contains: client app, expect: allow}
+  - {name: MSP reaches a site B workstation, from: hq-mon, probe: icmp, target: 10.30.10.50, expect: allow}
+  - {name: MSP monitoring scrapes site A servers, from: hq-mon, probe: tcp, target: 10.20.20.31, port: 9100, expect: allow}
+  - {name: monitoring server has no database access, from: hq-mon, probe: tcp, target: 10.20.20.31, port: 5432, expect: deny}
+  - {name: backup server reads the replica, from: hq-backup, probe: tcp, target: 10.20.20.32, port: 5432, expect: allow}
+
+  # Inside site A
+  - {name: load balancer reaches app1, from: sitea-lb, probe: http, url: "http://10.20.20.21/healthz", contains: ok, expect: allow}
+  - {name: load balancer reaches app2, from: sitea-lb, probe: http, url: "http://10.20.20.22/healthz", contains: ok, expect: allow}
+  - {name: replica reaches the primary, from: sitea-db2, probe: tcp, target: 10.20.20.31, port: 5432, expect: allow}
+
+  # The internet side
+  - {name: internet cannot reach site A routers over SSH, from: isp, probe: tcp, target: 203.0.113.6, port: 22, expect: deny}
+  - {name: internet cannot reach the RouterOS API, from: isp, probe: tcp, target: 203.0.113.2, port: 8728, expect: deny}
+  - {name: internet cannot reach the OPNsense web GUI, from: isp, probe: tcp, target: 203.0.113.10, port: 443, expect: deny}
+  - {name: internet cannot reach private networks, from: isp, probe: icmp, target: 10.20.20.10, expect: deny}

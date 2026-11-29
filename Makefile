@@ -1,8 +1,16 @@
-# Entry points for development.
+# Entry points for development and for the lab. CI runs the same targets.
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 
-.PHONY: install check lint types test ansible-lint
+CLAB ?= sudo --preserve-env=ROUTEROS_VERSION,OPNSENSE_RELEASE containerlab
+TOPOLOGY := lab/topology.clab.yml
+SECRETS := lab/.secrets
+ARTIFACTS := lab/artifacts
+INVENTORY := ansible/inventory/lab/hosts.yml
+SSH_OPTS := --known-hosts $(SECRETS)/known_hosts --accept-new-host-keys
+
+.PHONY: install check lint types test ansible-lint lab-images lab-up lab-configure \
+        lab-idempotency lab-test lab-backup lab-drill lab-all lab-down
 
 install:
 	uv sync --locked
@@ -11,6 +19,7 @@ lint:
 	uv run ruff format --check .
 	uv run ruff check .
 	uv run yamllint --strict .
+	shellcheck lab/scripts/*.sh lab/images/debian/msp-firstboot
 
 types:
 	uv run mypy
@@ -22,3 +31,38 @@ ansible-lint:
 	cd ansible && uv run ansible-lint playbooks/site.yml
 
 check: lint types test ansible-lint
+
+lab-images:
+	lab/scripts/build-images.sh
+
+lab-up:
+	lab/scripts/setup-secrets.sh
+	$(CLAB) deploy --topo $(TOPOLOGY) --reconfigure
+	lab/scripts/wait-ready.sh
+
+lab-configure:
+	mkdir -p $(ARTIFACTS)
+	cd ansible && uv run ansible-playbook playbooks/site.yml | tee ../$(ARTIFACTS)/ansible-first-run.log
+
+# A second run must change nothing; otherwise a role is not idempotent.
+lab-idempotency:
+	cd ansible && uv run ansible-playbook playbooks/site.yml | tee ../$(ARTIFACTS)/ansible-second-run.log
+	! grep -E 'changed=[1-9]' $(ARTIFACTS)/ansible-second-run.log
+
+lab-test:
+	uv run msptools reachability -i $(INVENTORY) $(SSH_OPTS) \
+		--key $(SECRETS)/id_ed25519 --matrix tests/network/matrix.yml \
+		| tee $(ARTIFACTS)/reachability.txt
+
+lab-backup:
+	uv run msptools routeros-backup -i $(INVENTORY) $(SSH_OPTS) \
+		--repo $(ARTIFACTS)/router-configs --show-diff
+
+lab-drill:
+	uv run msptools dr-drill -i $(INVENTORY) $(SSH_OPTS) --key $(SECRETS)/id_ed25519 \
+		--primary sitea-db1 --replica sitea-db2 --report-dir $(ARTIFACTS)
+
+lab-all: lab-up lab-configure lab-idempotency lab-test lab-backup lab-drill
+
+lab-down:
+	$(CLAB) destroy --topo $(TOPOLOGY) --cleanup

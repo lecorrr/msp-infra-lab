@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from helpers import ROOT
 
 from msptools.errors import ConfigError
 from msptools.inventory import load_inventory
@@ -98,3 +99,10 @@ def test_unknown_host_and_empty_group(inventory_file: Path) -> None:
 def test_missing_variable_is_named(inventory_file: Path) -> None:
     with pytest.raises(ConfigError, match="sitea-pc: variable routeros_password is not set"):
         load_inventory(inventory_file).host("sitea-pc").get_str("routeros_password")
+
+
+def test_lab_inventory_loads() -> None:
+    inv = load_inventory(ROOT / "ansible" / "inventory" / "lab" / "hosts.yml")
+    assert {h.name for h in inv.group("routeros")} == {"hq-rtr", "sitea-rtr"}
+    for host in inv.hosts.values():
+        host.get_str("ansible_host")

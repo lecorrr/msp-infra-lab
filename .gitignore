@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+.coverage
+coverage.xml
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+.ansible/
+lab/.secrets/
+lab/.build/
+lab/artifacts/
+clab-msp/
+.clab-msp*

@@ -1,0 +1,213 @@
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+from msptools import opnsense, reachability, routeros_backup, wgkeys
+from msptools.drill import Drill, DrillSettings
+from msptools.errors import ConfigError, MspToolsError
+from msptools.inventory import Host, load_inventory
+from msptools.ssh import RunnerFactory, SshTarget, ssh_runner_factory
+
+EXIT_OK = 0
+EXIT_FAILED = 1
+EXIT_USAGE = 2
+
+
+def _factory(args: argparse.Namespace) -> RunnerFactory:
+    return ssh_runner_factory(
+        args.known_hosts, "accept-new" if args.accept_new_host_keys else "reject"
+    )
+
+
+def _linux_target(host: Host, args: argparse.Namespace) -> SshTarget:
+    return host.ssh_target(key_file=args.key)
+
+
+def _cmd_wg_key(args: argparse.Namespace) -> int:
+    out = {}
+    for name in args.names:
+        _, public, created = wgkeys.ensure_keypair(args.dir, name)
+        out[name] = {"public": public, "created": created}
+    print(json.dumps(out, indent=2))
+    return EXIT_OK
+
+
+def _router_password(host: Host, args: argparse.Namespace) -> str:
+    if args.password_env:
+        value = os.environ.get(args.password_env, "")
+        if not value:
+            raise ConfigError(f"environment variable {args.password_env} is empty")
+        return value
+    return host.get_str("routeros_password")
+
+
+def _cmd_routeros_backup(args: argparse.Namespace) -> int:
+    inventory = load_inventory(args.inventory)
+    targets = [
+        h.ssh_target(password=_router_password(h, args), user_var="routeros_user")
+        for h in inventory.group(args.group)
+    ]
+    repo = routeros_backup.GitRepo(args.repo)
+    results = routeros_backup.backup_routers(targets, repo, _factory(args))
+    for r in results:
+        print(f"{r.router:<14} {r.outcome.value:<9} {r.detail}")
+        if r.diff and args.show_diff:
+            print("\n".join(r.diff))
+    if any(r.outcome is routeros_backup.Outcome.FAILED for r in results):
+        return EXIT_FAILED
+    drift = any(r.outcome is routeros_backup.Outcome.CHANGED for r in results)
+    return EXIT_FAILED if drift and args.fail_on_drift else EXIT_OK
+
+
+def _cmd_opnsense_apply(args: argparse.Namespace) -> int:
+    spec = opnsense.load_spec(args.spec)
+    verify: bool | str = str(args.ca) if args.ca else not args.insecure
+    with opnsense.build_client(args.url, args.key_file, verify=verify) as http:
+        changes = opnsense.Applier(opnsense.OpnsenseClient(http), dry_run=args.dry_run).apply(spec)
+    if args.json:
+        print(json.dumps({"changed": bool(changes), "changes": [str(c) for c in changes]}))
+    else:
+        print("\n".join(str(c) for c in changes) or "no changes")
+    return EXIT_OK
+
+
+def _cmd_opnsense_bootstrap(args: argparse.Namespace) -> int:
+    if args.out.exists() and not args.force:
+        opnsense.read_api_key(args.out)
+        print(f"{args.out}: key exists")
+        return EXIT_OK
+    host = load_inventory(args.inventory).host(args.host)
+    password = os.environ.get(args.password_env, "")
+    if not password:
+        raise ConfigError(f"environment variable {args.password_env} is empty")
+    target = host.ssh_target(password=password, user_var="opnsense_ssh_user")
+    with _factory(args)(target) as runner:
+        key, secret = opnsense.bootstrap_api_key(runner, host.get_str("opnsense_api_user"))
+    opnsense.write_api_key(args.out, key, secret)
+    print(f"{args.out}: key created")
+    return EXIT_OK
+
+
+def _cmd_reachability(args: argparse.Namespace) -> int:
+    inventory = load_inventory(args.inventory)
+    matrix = reachability.load_matrix(args.matrix)
+    outcomes = reachability.run_matrix(
+        matrix, lambda name: _linux_target(inventory.host(name), args), _factory(args)
+    )
+    print(reachability.render(outcomes))
+    ok = all(o.verdict is reachability.Verdict.OK for o in outcomes)
+    return EXIT_OK if ok else EXIT_FAILED
+
+
+def _cmd_dr_drill(args: argparse.Namespace) -> int:
+    inventory = load_inventory(args.inventory)
+    factory = _factory(args)
+    primary_host, replica_host = inventory.host(args.primary), inventory.host(args.replica)
+    settings = DrillSettings(database=args.database, cluster=args.cluster)
+    with (
+        factory(_linux_target(primary_host, args)) as primary,
+        factory(_linux_target(replica_host, args)) as replica,
+    ):
+        report = Drill((args.primary, primary), (args.replica, replica), settings).run()
+    markdown = report.to_markdown()
+    print(markdown)
+    if args.report_dir:
+        args.report_dir.mkdir(parents=True, exist_ok=True)
+        (args.report_dir / "failover-drill.md").write_text(markdown, encoding="utf-8")
+        (args.report_dir / "failover-drill.json").write_text(
+            report.to_json() + "\n", encoding="utf-8"
+        )
+    return EXIT_OK if report.passed else EXIT_FAILED
+
+
+COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
+    "wg-key": _cmd_wg_key,
+    "routeros-backup": _cmd_routeros_backup,
+    "opnsense-apply": _cmd_opnsense_apply,
+    "opnsense-bootstrap": _cmd_opnsense_bootstrap,
+    "reachability": _cmd_reachability,
+    "dr-drill": _cmd_dr_drill,
+}
+
+
+def _ssh_options() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
+        "-i", "--inventory", type=Path, required=True, help="Ansible YAML inventory"
+    )
+    common.add_argument("--known-hosts", type=Path, required=True)
+    common.add_argument(
+        "--accept-new-host-keys",
+        action="store_true",
+        help="record unknown host keys (disposable lab only); changed keys are still refused",
+    )
+    return common
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="msptools", description="MSP lab operations tooling")
+    parser.add_argument("-v", "--verbose", action="count", default=0)
+    sub = parser.add_subparsers(dest="command", required=True)
+    ssh = _ssh_options()
+
+    wg = sub.add_parser("wg-key", help="create WireGuard key pairs once, print public keys")
+    wg.add_argument("--dir", type=Path, required=True)
+    wg.add_argument("names", nargs="+")
+
+    backup = sub.add_parser("routeros-backup", parents=[ssh], help="export routers into git")
+    backup.add_argument("--group", default="routeros")
+    backup.add_argument("--repo", type=Path, required=True)
+    backup.add_argument("--password-env", help="read the router password from this variable")
+    backup.add_argument("--fail-on-drift", action="store_true", help="exit 1 if an export changed")
+    backup.add_argument("--show-diff", action="store_true")
+
+    opn = sub.add_parser("opnsense-apply", help="apply a desired-state spec to OPNsense")
+    opn.add_argument("--url", required=True, help="https://host[:port]")
+    opn.add_argument("--key-file", type=Path, required=True, help="JSON with key and secret")
+    opn.add_argument("--spec", type=Path, required=True)
+    tls = opn.add_mutually_exclusive_group()
+    tls.add_argument("--ca", type=Path, help="CA bundle for the firewall certificate")
+    tls.add_argument("--insecure", action="store_true", help="skip TLS verification (lab only)")
+    opn.add_argument("--dry-run", action="store_true")
+    opn.add_argument("--json", action="store_true")
+
+    boot = sub.add_parser("opnsense-bootstrap", parents=[ssh], help="create an API key over SSH")
+    boot.add_argument("--host", required=True, help="firewall name in the inventory")
+    boot.add_argument("--password-env", required=True, help="variable holding the SSH password")
+    boot.add_argument("--out", type=Path, required=True, help="where to write the key JSON")
+    boot.add_argument("--force", action="store_true", help="create a new key even if --out exists")
+
+    reach = sub.add_parser("reachability", parents=[ssh], help="verify the network policy matrix")
+    reach.add_argument("--matrix", type=Path, required=True)
+    reach.add_argument("--key", type=Path, required=True, help="SSH private key for the hosts")
+
+    drill = sub.add_parser("dr-drill", parents=[ssh], help="PostgreSQL failover drill")
+    drill.add_argument("--primary", required=True)
+    drill.add_argument("--replica", required=True)
+    drill.add_argument("--database", default="appdb")
+    drill.add_argument("--cluster", default="17/main")
+    drill.add_argument("--key", type=Path, required=True)
+    drill.add_argument("--report-dir", type=Path)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    level = logging.WARNING - 10 * min(args.verbose, 2)
+    logging.basicConfig(level=level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("paramiko").setLevel(logging.WARNING if args.verbose < 2 else level)
+    try:
+        return COMMANDS[args.command](args)
+    except MspToolsError as e:
+        print(f"msptools: {e}", file=sys.stderr)
+        return EXIT_USAGE if isinstance(e, ConfigError) else EXIT_FAILED
+
+
+if __name__ == "__main__":
+    sys.exit(main())

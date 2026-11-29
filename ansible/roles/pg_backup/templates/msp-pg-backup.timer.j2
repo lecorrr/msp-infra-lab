@@ -1,0 +1,11 @@
+# Managed by Ansible (pg_backup)
+[Unit]
+Description=Nightly backup of {{ app_database }}
+
+[Timer]
+OnCalendar={{ pg_backup_schedule }}
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

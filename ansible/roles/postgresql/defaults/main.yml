@@ -1,0 +1,12 @@
+---
+postgresql_version: 17
+postgresql_cluster: main
+postgresql_data_dir: "/var/lib/postgresql/{{ postgresql_version }}/{{ postgresql_cluster }}"
+postgresql_conf_dir: "/etc/postgresql/{{ postgresql_version }}/{{ postgresql_cluster }}"
+postgresql_unit: "postgresql@{{ postgresql_version }}-{{ postgresql_cluster }}"
+postgresql_is_primary: "{{ inventory_hostname == app_db_primary }}"
+postgresql_primary_ip: "{{ hostvars[app_db_primary].linux_interfaces[0].address.split('/')[0] }}"
+postgresql_replica_ip: "{{ hostvars[app_db_replica].linux_interfaces[0].address.split('/')[0] }}"
+postgresql_slot: "{{ app_db_replica | replace('-', '_') }}"
+postgresql_replicator_password: "{{ lookup('ansible.builtin.password', lab_secrets_dir + '/pg_replicator', length=24, chars=['ascii_letters', 'digits']) }}"
+postgresql_backup_password: "{{ lookup('ansible.builtin.password', lab_secrets_dir + '/pg_backup', length=24, chars=['ascii_letters', 'digits']) }}"

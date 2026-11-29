@@ -1,0 +1,139 @@
+---
+- name: Prometheus and exporters from Debian
+  ansible.builtin.apt:
+    name:
+      - prometheus
+      - prometheus-alertmanager
+      - prometheus-blackbox-exporter
+      - prometheus-snmp-exporter
+      - python3-debian
+    state: present
+
+- name: Grafana package repository
+  ansible.builtin.deb822_repository:
+    name: grafana
+    types: deb
+    uris: https://apt.grafana.com
+    suites: stable
+    components: main
+    signed_by: https://apt.grafana.com/gpg.key
+
+- name: Install Grafana
+  ansible.builtin.apt:
+    name: grafana
+    state: present
+    update_cache: true
+
+- name: Prometheus configuration
+  ansible.builtin.template:
+    src: prometheus.yml.j2
+    dest: /etc/prometheus/prometheus.yml
+    mode: "0644"
+    validate: promtool check config --syntax-only %s
+  notify: Reload prometheus
+
+- name: Alert rules
+  ansible.builtin.template:
+    src: alerts.yml.j2
+    dest: /etc/prometheus/msp-alerts.yml
+    mode: "0644"
+    validate: promtool check rules %s
+  notify: Reload prometheus
+
+- name: Alertmanager configuration
+  ansible.builtin.template:
+    src: alertmanager.yml.j2
+    dest: /etc/prometheus/alertmanager.yml
+    mode: "0644"
+    validate: amtool check-config %s
+  notify: Restart alertmanager
+
+- name: Blackbox probe modules
+  ansible.builtin.copy:
+    src: blackbox.yml
+    dest: /etc/prometheus/blackbox.yml
+    mode: "0644"
+  notify: Restart blackbox exporter
+
+- name: Blackbox needs raw sockets for ICMP probes (a drop-in survives package upgrades)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/prometheus-blackbox-exporter.service.d/10-icmp.conf
+    content: |
+      [Service]
+      AmbientCapabilities=CAP_NET_RAW
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart blackbox exporter
+
+- name: SNMP credentials for the routers, kept apart from Debian's module file
+  ansible.builtin.copy:
+    dest: /etc/prometheus/snmp_msp.yml
+    content: |
+      auths:
+        msp_v2:
+          community: {{ routeros_snmp_community }}
+          version: 2
+    owner: root
+    group: prometheus
+    mode: "0640"
+  no_log: true
+  notify: Restart snmp exporter
+
+- name: Load both SNMP files
+  ansible.builtin.copy:
+    dest: /etc/default/prometheus-snmp-exporter
+    content: |
+      ARGS="--config.file=/etc/prometheus/snmp.yml --config.file=/etc/prometheus/snmp_msp.yml"
+    mode: "0644"
+  notify: Restart snmp exporter
+
+- name: Grafana provisioning
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: grafana
+    mode: "0640"
+  loop:
+    - {src: grafana-datasource.yml.j2, dest: /etc/grafana/provisioning/datasources/msp.yml}
+    - {src: grafana-dashboards.yml.j2, dest: /etc/grafana/provisioning/dashboards/msp.yml}
+  notify: Restart grafana
+
+- name: Dashboard directory
+  ansible.builtin.file:
+    path: /var/lib/grafana/dashboards
+    state: directory
+    owner: grafana
+    group: grafana
+    mode: "0755"
+
+- name: Fleet dashboard
+  ansible.builtin.copy:
+    src: msp-fleet.json
+    dest: /var/lib/grafana/dashboards/msp-fleet.json
+    owner: grafana
+    group: grafana
+    mode: "0644"
+
+- name: Grafana admin password
+  community.general.ini_file:
+    path: /etc/grafana/grafana.ini
+    section: security
+    option: admin_password
+    value: "{{ monitoring_grafana_admin_password }}"
+    mode: "0640"
+  no_log: true
+  notify: Restart grafana
+
+- name: Run the monitoring stack
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - prometheus
+    - prometheus-alertmanager
+    - prometheus-blackbox-exporter
+    - prometheus-snmp-exporter
+    - grafana-server

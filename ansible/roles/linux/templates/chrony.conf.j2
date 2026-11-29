@@ -1,0 +1,8 @@
+# Managed by Ansible (linux)
+{% if linux_chrony_server %}
+# Upstream pool comes from Debian's chrony.conf.
+local stratum 10
+allow 10.0.0.0/8
+{% else %}
+server {{ msp_ntp_server }} iburst
+{% endif %}

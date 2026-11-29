@@ -1,6 +1,11 @@
 ---
+# Order matters: the network has to carry traffic before servers can reach each other
+# across sites, and backups need the replica.
 - name: Edge routers
   ansible.builtin.import_playbook: routers.yml
 
 - name: Client firewalls
   ansible.builtin.import_playbook: firewalls.yml
+
+- name: Servers
+  ansible.builtin.import_playbook: servers.yml

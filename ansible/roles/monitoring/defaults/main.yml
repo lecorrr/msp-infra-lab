@@ -1,0 +1,7 @@
+---
+monitoring_scrape_interval: 15s
+# Telegram receiver for Alertmanager; leave the chat id empty to keep alerts in the UI only.
+monitoring_telegram_chat_id: ""
+monitoring_telegram_token_file: /etc/prometheus/telegram_token
+monitoring_grafana_admin_password: "{{ lookup('ansible.builtin.password', lab_secrets_dir + '/grafana_admin', length=20, chars=['ascii_letters', 'digits']) }}"
+monitoring_web_check: {url: "http://10.20.20.10/", expect: client app}

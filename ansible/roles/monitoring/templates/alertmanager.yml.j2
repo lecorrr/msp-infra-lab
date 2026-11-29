@@ -1,0 +1,17 @@
+# Managed by Ansible (monitoring)
+route:
+  receiver: {{ 'telegram' if monitoring_telegram_chat_id else 'ui-only' }}
+  group_by: [alertname, site]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: ui-only
+{% if monitoring_telegram_chat_id %}
+  - name: telegram
+    telegram_configs:
+      - bot_token_file: {{ monitoring_telegram_token_file }}
+        chat_id: {{ monitoring_telegram_chat_id }}
+        parse_mode: ""
+{% endif %}

@@ -1,0 +1,80 @@
+# Managed by Ansible (monitoring). Each alert names its runbook in docs/runbooks/.
+{% raw %}
+groups:
+  - name: msp
+    rules:
+      - alert: SiteTunnelDown
+        expr: probe_success{job="tunnel"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "WireGuard tunnel address of {{ $labels.host }} does not answer"
+          runbook: docs/runbooks/site-unreachable.md
+
+      - alert: ScrapeTargetDown
+        expr: up{job=~"node|haproxy|postgres|snmp"} == 0
+        for: 3m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.job }} on {{ $labels.host }} is not reachable"
+          runbook: docs/runbooks/site-unreachable.md
+
+      - alert: WebsiteDown
+        expr: probe_success{job="web"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Client application at {{ $labels.instance }} fails its check"
+          runbook: docs/runbooks/web-down.md
+
+      - alert: LoadBalancerBackendDown
+{% endraw %}
+        expr: haproxy_backend_active_servers{proxy="apps"} < {{ app_backends | length }}
+{% raw %}
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "Only {{ $value }} application servers are in rotation"
+          runbook: docs/runbooks/web-down.md
+
+      - alert: DiskSpaceLow
+        expr: >-
+          node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}
+          / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"} < 0.10
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.host }}: {{ $labels.mountpoint }} has under 10% free"
+          runbook: docs/runbooks/disk-full.md
+
+      - alert: PostgresReplicationLag
+        expr: pg_replication_lag_seconds > 60
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Replica {{ $labels.host }} is {{ $value | humanizeDuration }} behind"
+          runbook: docs/runbooks/db-failover.md
+
+      - alert: BackupStale
+        expr: time() - msp_backup_last_success_timestamp_seconds > 26 * 3600
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: "No good backup of {{ $labels.database }} for over 26 hours"
+          runbook: docs/runbooks/backup-failed.md
+
+      - alert: BackupFailed
+        expr: msp_backup_last_run_success == 0
+        labels: {severity: critical}
+        annotations:
+          summary: "The last backup run of {{ $labels.database }} failed"
+          runbook: docs/runbooks/backup-failed.md
+
+      - alert: RouterInterfaceDown
+        expr: ifOperStatus{job="snmp"} != 1 and ifAdminStatus{job="snmp"} == 1
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.host }} interface {{ $labels.ifName }} is down"
+          runbook: docs/runbooks/site-unreachable.md
+{% endraw %}

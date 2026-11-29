@@ -1,0 +1,8 @@
+# Managed by Ansible (postgresql)
+# TYPE  DATABASE        USER        ADDRESS                     METHOD
+local   all             postgres                                peer
+local   all             prometheus                              peer
+local   all             all                                     peer
+host    replication     replicator  {{ postgresql_primary_ip }}/32  scram-sha-256
+host    replication     replicator  {{ postgresql_replica_ip }}/32  scram-sha-256
+host    {{ app_database }}  backup      {{ msp_backup_ip }}/32       scram-sha-256

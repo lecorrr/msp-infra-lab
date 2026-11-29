@@ -1,0 +1,7 @@
+---
+pg_backup_dir: /srv/backups/sitea
+pg_backup_keep: 7
+pg_backup_schedule: "*-*-* 02:15:00"
+pg_backup_source_ip: "{{ hostvars[app_db_replica].linux_interfaces[0].address.split('/')[0] }}"
+pg_backup_password: "{{ lookup('ansible.builtin.password', lab_secrets_dir + '/pg_backup', length=24, chars=['ascii_letters', 'digits']) }}"
+pg_backup_textfile_dir: /var/lib/prometheus/node-exporter

@@ -1,0 +1,32 @@
+---
+- name: Baseline for every Linux host
+  hosts: linux
+  roles:
+    - linux
+
+- name: Monitoring and NTP at HQ
+  hosts: monitoring
+  roles:
+    - monitoring
+
+- name: Application servers
+  hosts: appservers
+  roles:
+    - nginx_app
+
+- name: Load balancer
+  hosts: loadbalancers
+  roles:
+    - haproxy
+
+- name: Database primary first, then the replica
+  hosts: postgres
+  order: sorted
+  serial: 1
+  roles:
+    - postgresql
+
+- name: Backups at HQ
+  hosts: backup
+  roles:
+    - pg_backup

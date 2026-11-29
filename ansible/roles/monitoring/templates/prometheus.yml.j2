@@ -1,0 +1,85 @@
+# Managed by Ansible (monitoring). Every target is reached over the data network and the
+# WireGuard tunnels, the same path an operator would use.
+{% set node_hosts = groups['linux'] | difference(groups['internet']) | sort %}
+global:
+  scrape_interval: {{ monitoring_scrape_interval }}
+  evaluation_interval: {{ monitoring_scrape_interval }}
+  external_labels:
+    noc: msp-hq
+
+rule_files:
+  - /etc/prometheus/msp-alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: [localhost:9093]
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: [localhost:9090]
+
+  - job_name: node
+    static_configs:
+{% for host in node_hosts if not (hostvars[host].linux_interfaces[0].dhcp | default(false)) %}
+      - targets: ["{{ hostvars[host].linux_interfaces[0].address.split('/')[0] }}:9100"]
+        labels: {host: {{ host }}, site: {{ host.split('-')[0] }}}
+{% endfor %}
+
+  - job_name: haproxy
+    static_configs:
+{% for host in groups['loadbalancers'] %}
+      - targets: ["{{ hostvars[host].linux_interfaces[0].address.split('/')[0] }}:{{ hostvars[host].haproxy_metrics_port | default(8405) }}"]
+        labels: {host: {{ host }}, site: {{ host.split('-')[0] }}}
+{% endfor %}
+
+  - job_name: postgres
+    static_configs:
+{% for host in groups['postgres'] %}
+      - targets: ["{{ hostvars[host].linux_interfaces[0].address.split('/')[0] }}:9187"]
+        labels: {host: {{ host }}, site: {{ host.split('-')[0] }}}
+{% endfor %}
+
+  - job_name: tunnel
+    metrics_path: /probe
+    params: {module: [icmp]}
+    static_configs:
+{% for name, member in msp_wireguard.members.items() %}
+      - targets: ["{{ member.address }}"]
+        labels: {host: {{ name }}, site: {{ name.split('-')[0] }}}
+{% endfor %}
+    relabel_configs: &blackbox_relabel
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: localhost:9115
+
+  - job_name: web
+    metrics_path: /probe
+    params: {module: [http_app]}
+    static_configs:
+      - targets: ["{{ monitoring_web_check.url }}"]
+        labels: {site: sitea}
+    relabel_configs: *blackbox_relabel
+
+  - job_name: snmp
+    metrics_path: /snmp
+    params:
+      module: [if_mib]
+      auth: [msp_v2]
+    static_configs:
+{% for host in groups['routeros'] %}
+{% set address = msp_wireguard.members[host].address if host != msp_wireguard.hub else hostvars[host].routeros_vlans[0].address.split('/')[0] %}
+      - targets: ["{{ address }}"]
+        labels: {host: {{ host }}, site: {{ host.split('-')[0] }}}
+{% endfor %}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: localhost:9116

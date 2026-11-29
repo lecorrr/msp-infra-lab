@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Managed by Ansible (pg_backup). Dumps the client database from its replica, verifies the
+# archive can be listed, keeps the newest {{ pg_backup_keep }} and records the result for
+# node_exporter's textfile collector.
+set -euo pipefail
+
+dir={{ pg_backup_dir | quote }}
+keep={{ pg_backup_keep }}
+metrics={{ pg_backup_textfile_dir | quote }}/msp_backup.prom
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+target="$dir/{{ app_database }}-$stamp.dump"
+
+write_metrics() {
+    local ok=$1 size=${2:-0}
+    local tmp
+    tmp=$(mktemp "$metrics.XXXX")
+    {
+        echo "# HELP msp_backup_last_run_success 1 if the last backup run succeeded."
+        echo "# TYPE msp_backup_last_run_success gauge"
+        echo "msp_backup_last_run_success{database=\"{{ app_database }}\"} $ok"
+        if [ "$ok" = 1 ]; then
+            echo "# HELP msp_backup_last_success_timestamp_seconds Time of the last good backup."
+            echo "# TYPE msp_backup_last_success_timestamp_seconds gauge"
+            echo "msp_backup_last_success_timestamp_seconds{database=\"{{ app_database }}\"} $(date +%s)"
+            echo "# HELP msp_backup_size_bytes Size of the last good backup."
+            echo "# TYPE msp_backup_size_bytes gauge"
+            echo "msp_backup_size_bytes{database=\"{{ app_database }}\"} $size"
+        fi
+    } > "$tmp"
+    chmod 0644 "$tmp"
+    mv "$tmp" "$metrics"
+}
+trap 'rm -f "$target.partial"; write_metrics 0' ERR
+
+pg_dump --host={{ pg_backup_source_ip }} --username=backup --no-password \
+    --format=custom --file="$target.partial" {{ app_database }}
+pg_restore --list "$target.partial" > /dev/null
+size=$(stat -c %s "$target.partial")
+if [ "$size" -eq 0 ]; then
+    echo "empty dump: $target.partial" >&2
+    exit 1
+fi
+mv "$target.partial" "$target"
+
+ls -1t "$dir"/*.dump | tail -n +$((keep + 1)) | xargs -r rm -f --
+write_metrics 1 "$size"
+echo "backup ok: $target ($size bytes)"

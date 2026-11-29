@@ -1,0 +1,17 @@
+# Managed by Ansible (nginx_app)
+server {
+    listen 80 default_server;
+    server_name _;
+    access_log /var/log/nginx/access.log;
+
+    location = /healthz {
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location / {
+        default_type text/plain;
+        add_header X-Served-By {{ inventory_hostname }} always;
+        return 200 "client app served by {{ inventory_hostname }}\n";
+    }
+}

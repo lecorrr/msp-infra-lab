@@ -1,0 +1,40 @@
+---
+- name: Roles
+  community.postgresql.postgresql_user:
+    name: "{{ item.name }}"
+    password: "{{ item.password | default(omit) }}"
+    role_attr_flags: "{{ item.flags }}"
+  loop:
+    - {name: replicator, password: "{{ postgresql_replicator_password }}", flags: "LOGIN,REPLICATION"}
+    - {name: backup, password: "{{ postgresql_backup_password }}", flags: LOGIN}
+    - {name: prometheus, flags: LOGIN}
+    - {name: app, flags: NOLOGIN}
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+  become: true
+  become_user: postgres
+
+- name: Read-only and monitoring privileges
+  community.postgresql.postgresql_membership:
+    groups: "{{ item.group }}"
+    target_roles: ["{{ item.role }}"]
+  loop:
+    - {group: pg_read_all_data, role: backup}
+    - {group: pg_monitor, role: prometheus}
+  become: true
+  become_user: postgres
+
+- name: Application database
+  community.postgresql.postgresql_db:
+    name: "{{ app_database }}"
+    owner: app
+  become: true
+  become_user: postgres
+
+- name: Replication slot for the replica
+  community.postgresql.postgresql_slot:
+    name: "{{ postgresql_slot }}"
+    slot_type: physical
+  become: true
+  become_user: postgres

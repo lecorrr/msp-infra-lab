@@ -1,0 +1,119 @@
+---
+- name: Install baseline packages
+  ansible.builtin.apt:
+    name: "{{ linux_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Directory for networkd settings
+  ansible.builtin.file:
+    path: /etc/systemd/networkd.conf.d
+    state: directory
+    mode: "0755"
+
+- name: Keep networkd away from interfaces and routes it does not own (the management NIC)
+  ansible.builtin.copy:
+    dest: /etc/systemd/networkd.conf.d/10-msp.conf
+    content: |
+      [Network]
+      ManageForeignRoutes=no
+      ManageForeignRoutingPolicyRules=no
+    mode: "0644"
+  notify: Restart networkd
+
+- name: Data network interfaces
+  ansible.builtin.template:
+    src: interface.network.j2
+    dest: "/etc/systemd/network/20-{{ item.name }}.network"
+    mode: "0644"
+  loop: "{{ linux_interfaces }}"
+  loop_control:
+    label: "{{ item.name }}"
+  notify: Restart networkd
+
+- name: Run networkd
+  ansible.builtin.systemd_service:
+    name: systemd-networkd
+    enabled: true
+    state: started
+
+- name: IP forwarding
+  ansible.posix.sysctl:
+    name: net.ipv4.ip_forward
+    value: "{{ '1' if linux_forwarding else '0' }}"
+    sysctl_file: /etc/sysctl.d/60-msp.conf
+    state: present
+
+- name: Directory for the nftables drop-in
+  ansible.builtin.file:
+    path: /etc/systemd/system/nftables.service.d
+    state: directory
+    mode: "0755"
+
+- name: Host firewall
+  ansible.builtin.template:
+    src: nftables.conf.j2
+    dest: /etc/nftables.conf
+    mode: "0644"
+    validate: nft -c -f %s
+  notify: Reload nftables
+
+- name: Stopping nftables removes only this role's table, not every rule on the host
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/nftables.service.d/10-msp.conf
+    content: |
+      [Service]
+      ExecStop=
+      ExecStop=/usr/sbin/nft delete table inet msp_host
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Reload nftables
+
+- name: Run nftables
+  ansible.builtin.systemd_service:
+    name: nftables
+    enabled: true
+    state: started
+
+- name: SSH hardening
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/10-msp.conf
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      X11Forwarding no
+      MaxAuthTries 3
+    mode: "0644"
+  notify: Reload sshd
+
+- name: Check the full sshd configuration before reloading
+  ansible.builtin.command: sshd -t
+  changed_when: false
+
+- name: Chrony options
+  ansible.builtin.copy:
+    dest: /etc/default/chrony
+    content: |
+      DAEMON_OPTS="-F 1{{ '' if linux_chrony_control_clock else ' -x' }}"
+    mode: "0644"
+  notify: Restart chrony
+
+- name: Chrony sources
+  ansible.builtin.template:
+    src: chrony.conf.j2
+    dest: /etc/chrony/conf.d/msp.conf
+    mode: "0644"
+  notify: Restart chrony
+
+- name: Run chrony and node_exporter
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: [chrony, prometheus-node-exporter]
+
+- name: Apply network changes before roles that depend on them
+  ansible.builtin.meta: flush_handlers

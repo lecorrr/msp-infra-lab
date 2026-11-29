@@ -1,0 +1,52 @@
+---
+- name: Is this node already a standby?
+  ansible.builtin.stat:
+    path: "{{ postgresql_data_dir }}/standby.signal"
+  register: postgresql_standby
+
+- name: Clone the primary
+  when: not postgresql_standby.stat.exists
+  block:
+    - name: Stop the empty cluster created by the package
+      ansible.builtin.systemd_service:
+        name: "{{ postgresql_unit }}"
+        state: stopped
+
+    - name: Remove its data directory
+      ansible.builtin.file:
+        path: "{{ postgresql_data_dir }}"
+        state: absent
+
+    - name: Base backup from the primary through the replication slot
+      ansible.builtin.command:
+        argv:
+          - pg_basebackup
+          - --host={{ postgresql_primary_ip }}
+          - --username=replicator
+          - --pgdata={{ postgresql_data_dir }}
+          - --slot={{ postgresql_slot }}
+          - --wal-method=stream
+          - --write-recovery-conf
+          - --checkpoint=fast
+        creates: "{{ postgresql_data_dir }}/standby.signal"
+      environment:
+        PGPASSWORD: "{{ postgresql_replicator_password }}"
+      become: true
+      become_user: postgres
+      no_log: true
+
+    - name: Start as a standby
+      ansible.builtin.systemd_service:
+        name: "{{ postgresql_unit }}"
+        state: started
+
+- name: Wait until the standby is streaming
+  ansible.builtin.command:
+    argv: [psql, -XtAc, "select status from pg_stat_wal_receiver"]
+  become: true
+  become_user: postgres
+  register: postgresql_receiver
+  until: postgresql_receiver.stdout == "streaming"
+  retries: 30
+  delay: 2
+  changed_when: false

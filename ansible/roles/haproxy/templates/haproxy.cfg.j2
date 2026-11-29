@@ -1,0 +1,36 @@
+# Managed by Ansible (haproxy)
+global
+    log /dev/log local0
+    user haproxy
+    group haproxy
+    daemon
+    maxconn 2000
+
+defaults
+    mode http
+    log global
+    option httplog
+    option dontlognull
+    timeout connect 3s
+    timeout client 30s
+    timeout server 30s
+
+frontend web
+    bind :80
+    default_backend apps
+
+backend apps
+    balance roundrobin
+    option httpchk GET /healthz
+    http-check expect status 200
+    default-server inter 2s fall 2 rise 2
+{% for host in app_backends %}
+    server {{ host }} {{ hostvars[host].linux_interfaces[0].address.split('/')[0] }}:80 check
+{% endfor %}
+
+frontend metrics
+    bind :{{ haproxy_metrics_port }}
+    http-request use-service prometheus-exporter if { path /metrics }
+    stats enable
+    stats uri /stats
+    stats refresh 10s

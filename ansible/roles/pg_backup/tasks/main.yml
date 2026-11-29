@@ -1,0 +1,57 @@
+---
+- name: PostgreSQL client tools
+  ansible.builtin.apt:
+    name: postgresql-client
+    state: present
+
+- name: Backup directory
+  ansible.builtin.file:
+    path: "{{ pg_backup_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Credentials for the backup role
+  ansible.builtin.copy:
+    dest: /root/.pgpass
+    content: "{{ pg_backup_source_ip }}:5432:{{ app_database }}:backup:{{ pg_backup_password }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Backup script
+  ansible.builtin.template:
+    src: msp-pg-backup.sh.j2
+    dest: /usr/local/sbin/msp-pg-backup
+    mode: "0755"
+    validate: bash -n %s
+
+- name: Systemd service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop: [msp-pg-backup.service, msp-pg-backup.timer]
+  register: pg_backup_units
+
+- name: Enable the timer
+  ansible.builtin.systemd_service:
+    name: msp-pg-backup.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ pg_backup_units.changed }}"
+
+- name: Is there a backup yet?
+  ansible.builtin.find:
+    paths: "{{ pg_backup_dir }}"
+    patterns: "*.dump"
+  register: pg_backup_existing
+
+- name: Take the first backup now so monitoring has a baseline
+  ansible.builtin.systemd_service:
+    name: msp-pg-backup.service
+    state: started
+  when: pg_backup_existing.matched == 0
+  changed_when: true

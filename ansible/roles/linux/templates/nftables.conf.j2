@@ -1,0 +1,34 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible (linux). Default deny inbound; every allowed port is listed below.
+# Only this table is replaced, never the whole ruleset: Docker, libvirt and the container
+# runtime's DNS redirection keep their own tables. Create-then-delete makes the reload atomic
+# and safe on the first run.
+table inet msp_host
+delete table inet msp_host
+
+table inet msp_host {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    iif "lo" accept
+    ct state established,related accept
+    ct state invalid drop
+    meta l4proto { icmp, ipv6-icmp } accept
+{% if linux_interfaces | selectattr('dhcp', 'defined') | selectattr('dhcp') | list %}
+    udp sport 67 udp dport 68 accept comment "dhcp replies"
+{% endif %}
+    tcp dport 22 ip saddr { {{ linux_ssh_sources | join(', ') }} } accept comment "ssh from management"
+    tcp dport 9100 ip saddr {{ msp_monitoring_ip }} accept comment "node_exporter"
+{% for rule in linux_firewall_allow %}
+    {{ rule.proto | default('tcp') }} dport {{ rule.port }} ip saddr { {{ rule.sources | join(', ') }} } accept comment "{{ rule.comment }}"
+{% endfor %}
+    limit rate 10/minute log prefix "nft-in-drop: " level info
+  }
+
+  chain forward {
+    type filter hook forward priority filter; policy {{ 'accept' if linux_forwarding else 'drop' }};
+  }
+
+  chain output {
+    type filter hook output priority filter; policy accept;
+  }
+}

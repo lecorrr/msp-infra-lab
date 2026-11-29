@@ -1,0 +1,28 @@
+# Managed by Ansible (linux)
+[Match]
+Name={{ item.name }}
+
+[Network]
+{% if item.dhcp | default(false) %}
+DHCP=ipv4
+{% else %}
+Address={{ item.address }}
+{% endif %}
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+
+{% if item.dhcp | default(false) %}
+[DHCPv4]
+UseGateway=false
+UseRoutes=false
+UseDNS=false
+
+{% endif %}
+{% if item.gateway is defined %}
+{% for destination in linux_lab_routes %}
+[Route]
+Destination={{ destination }}
+Gateway={{ item.gateway }}
+
+{% endfor %}
+{% endif %}

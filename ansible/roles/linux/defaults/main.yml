@@ -1,0 +1,16 @@
+---
+linux_interfaces: []
+linux_forwarding: false
+linux_firewall_allow: []
+linux_chrony_server: false
+# Lab containers are privileged: a chrony that steers the clock would steer the host's clock.
+# -x keeps chrony serving and tracking time without touching the system clock.
+linux_chrony_control_clock: false
+linux_ssh_sources: ["{{ msp_mgmt_subnet }}", 10.10.10.0/24]
+linux_packages:
+  - chrony
+  - curl
+  - iputils-ping
+  - nftables
+  - prometheus-node-exporter
+  - unattended-upgrades

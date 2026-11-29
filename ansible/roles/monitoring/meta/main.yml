@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  author: lecor
+  description: Prometheus, Alertmanager, blackbox and SNMP exporters and Grafana for the MSP NOC
+  license: MIT
+  min_ansible_version: "2.18"
+  platforms:
+    - name: Debian
+      versions: [trixie]
+dependencies: []

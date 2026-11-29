@@ -1,0 +1,58 @@
+---
+- name: Install PostgreSQL and the metrics exporter
+  ansible.builtin.apt:
+    name:
+      - "postgresql-{{ postgresql_version }}"
+      - prometheus-postgres-exporter
+      - python3-psycopg2
+    state: present
+
+- name: Server settings for replication
+  ansible.builtin.template:
+    src: msp.conf.j2
+    dest: "{{ postgresql_conf_dir }}/conf.d/10-msp.conf"
+    owner: postgres
+    group: postgres
+    mode: "0644"
+  notify: Restart postgresql
+
+- name: Client authentication
+  ansible.builtin.template:
+    src: pg_hba.conf.j2
+    dest: "{{ postgresql_conf_dir }}/pg_hba.conf"
+    owner: postgres
+    group: postgres
+    mode: "0640"
+  notify: Reload postgresql
+
+- name: Run PostgreSQL
+  ansible.builtin.systemd_service:
+    name: "{{ postgresql_unit }}"
+    enabled: true
+    state: started
+
+- name: Apply configuration before creating roles
+  ansible.builtin.meta: flush_handlers
+
+- name: Primary objects
+  ansible.builtin.import_tasks: primary.yml
+  when: postgresql_is_primary | bool
+
+- name: Replica
+  ansible.builtin.import_tasks: replica.yml
+  when: not (postgresql_is_primary | bool)
+
+- name: Exporter connects over the local socket as the prometheus role
+  ansible.builtin.copy:
+    dest: /etc/default/prometheus-postgres-exporter
+    content: |
+      DATA_SOURCE_NAME='user=prometheus host=/run/postgresql dbname=postgres sslmode=disable'
+      ARGS=''
+    mode: "0644"
+  notify: Restart postgres exporter
+
+- name: Run the exporter
+  ansible.builtin.systemd_service:
+    name: prometheus-postgres-exporter
+    enabled: true
+    state: started

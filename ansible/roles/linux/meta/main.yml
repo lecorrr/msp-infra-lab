@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  author: lecor
+  description: Baseline for Debian servers - data network, host firewall, SSH hardening, time, node_exporter
+  license: MIT
+  min_ansible_version: "2.18"
+  platforms:
+    - name: Debian
+      versions: [trixie]
+dependencies: []

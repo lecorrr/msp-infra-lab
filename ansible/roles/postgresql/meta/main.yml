@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  author: lecor
+  description: PostgreSQL primary with a streaming replica, metrics and backup access
+  license: MIT
+  min_ansible_version: "2.18"
+  platforms:
+    - name: Debian
+      versions: [trixie]
+dependencies: []

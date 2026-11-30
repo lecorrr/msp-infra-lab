@@ -35,6 +35,7 @@ build_routeros() {
         "https://download.mikrotik.com/routeros/$ROUTEROS_VERSION/chr-$ROUTEROS_VERSION.vmdk.zip"
     unzip -o -q "$zip" -d "$dir"
     make -C "$dir" docker-image
+    rm -f "$dir"/*.vmdk
     have_image "$image" || { echo "expected $image after the build" >&2; exit 1; }
 }
 
@@ -49,7 +50,10 @@ build_opnsense() {
         "$OPNSENSE_MIRROR/$OPNSENSE_RELEASE/$name.bz2"
     [ -s "$work/$name" ] || bunzip2 -k -f "$work/$name.bz2"
     qemu-img convert -f raw -O qcow2 "$work/$name" "$dir/OPNsense-$OPNSENSE_RELEASE.0.qcow2"
+    # The raw image is several GB; only the compressed download is worth keeping.
+    rm -f "$work/$name"
     make -C "$dir" build
+    rm -f "$dir"/*.qcow2
     have_image "$image" || { echo "expected $image after the build" >&2; exit 1; }
 }
 

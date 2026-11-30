@@ -49,12 +49,14 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q qemu-utils unzip bzip2
-          bash -c "$(curl -fsSL https://get.containerlab.dev)" -- -v "$CONTAINERLAB_VERSION"
+          bash -c "$(curl -fsSL https://get.containerlab.dev)" -- -v "v$CONTAINERLAB_VERSION"
 
       - name: Cache downloaded router and firewall images
         uses: actions/cache@v4
         with:
-          path: lab/.build/*.bz2
+          path: |
+            lab/.build/*.bz2
+            lab/.build/*.zip
           key: images-${{ env.ROUTEROS_VERSION }}-${{ env.OPNSENSE_RELEASE }}
 
       - name: Build lab images

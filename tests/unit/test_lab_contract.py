@@ -81,6 +81,12 @@ def test_router_access_ports_are_cabled_to_hosts_on_that_vlan(
         assert wan_peer == "isp"
 
 
+def test_links_carry_standard_frames(topology: dict[str, Any]) -> None:
+    # Containerlab defaults to 9500; the VMs on these links take 1500-byte frames.
+    for link in topology["topology"]["links"]:
+        assert link.get("mtu") == 1500, link["endpoints"]
+
+
 def test_isp_links_match_wan_addresses(topology: dict[str, Any], inventory: Inventory) -> None:
     links = _links(topology)["isp"]
     isp_addresses = {

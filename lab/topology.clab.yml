@@ -39,16 +39,31 @@ topology:
     siteb-fw: {kind: generic_vm, mgmt-ipv4: 172.30.30.31}
     siteb-pc: {kind: linux, mgmt-ipv4: 172.30.30.32}
 
+  # The router and firewall VMs have 1500-byte NICs. Containerlab's default veth MTU is
+  # 9500, and two hosts that agree on jumbo segments stall on their first bulk transfer
+  # through a VM, which drops the oversized frames without telling anyone.
   links:
     - endpoints: ["isp:eth1", "hq-rtr:ether2"]
+      mtu: 1500
     - endpoints: ["isp:eth2", "sitea-rtr:ether2"]
+      mtu: 1500
     - endpoints: ["isp:eth3", "siteb-fw:eth1"]
+      mtu: 1500
     - endpoints: ["hq-rtr:ether3", "hq-mon:eth1"]
+      mtu: 1500
     - endpoints: ["hq-rtr:ether4", "hq-backup:eth1"]
+      mtu: 1500
     - endpoints: ["sitea-rtr:ether3", "sitea-pc:eth1"]
+      mtu: 1500
     - endpoints: ["sitea-rtr:ether4", "sitea-lb:eth1"]
+      mtu: 1500
     - endpoints: ["sitea-rtr:ether5", "sitea-app1:eth1"]
+      mtu: 1500
     - endpoints: ["sitea-rtr:ether6", "sitea-app2:eth1"]
+      mtu: 1500
     - endpoints: ["sitea-rtr:ether7", "sitea-db1:eth1"]
+      mtu: 1500
     - endpoints: ["sitea-rtr:ether8", "sitea-db2:eth1"]
+      mtu: 1500
     - endpoints: ["siteb-fw:eth2", "siteb-pc:eth1"]
+      mtu: 1500

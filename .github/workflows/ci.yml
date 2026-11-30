@@ -122,6 +122,15 @@ jobs:
         timeout-minutes: 10
         run: make lab-drill
 
+      # The same checkout deployed again, as after a power cut: the first deployment's host keys
+      # and firewall API key are still on disk, and one secret is left empty. The monitoring
+      # check logs in to Grafana with that secret, so it proves the new one was installed.
+      - name: Deploy again over the first deployment's state
+        timeout-minutes: 45
+        run: |
+          : > lab/.secrets/grafana_admin
+          make lab-up lab-configure lab-test lab-monitoring ARTIFACTS=lab/artifacts/second-deploy
+
       - name: Collect node logs
         if: failure() || cancelled()
         run: |

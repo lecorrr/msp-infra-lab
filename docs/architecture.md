@@ -73,6 +73,10 @@ Every row is a check in `tests/network/matrix.yml`.
   client keeps requesting the site: HAProxy retries a refused connection on the other server,
   so the client must see no errors, and `LoadBalancerBackendDown` must reach Alertmanager.
   The database drill loses the primary for good and waits for `PostgresDown` the same way.
+- **A lab that can be run twice.** Deploying again replaces every node, so the deploy forgets
+  their host keys and the firewall's API key, and a run cut short leaves nothing that the next
+  one trusts. CI deploys a second time over the first deployment's state, with a secret left
+  empty as a power cut leaves it.
 - **Proof, not intent.** The policy matrix, the idempotency run, the monitoring check, the
   restore test and both drills run in CI against the real network operating systems.
 
@@ -84,7 +88,7 @@ Every row is a check in `tests/network/matrix.yml`.
 | RouterOS API on 8728 over the management network | `api-ssl` (8729) with a certificate, `routeros_api_tls: true` |
 | OPNsense self-signed certificate, `--insecure` | CA-signed GUI certificate, `opnsense_ca_file` |
 | Static route to the management network via the LAN port's DHCP gateway (`opnsense_mgmt_gateway`) | Management over the WireGuard tunnel or a dedicated management interface |
-| `accept-new` host keys in a disposable known_hosts | Pinned host keys from provisioning |
+| `accept-new` host keys in a known_hosts emptied on every deploy | Pinned host keys from provisioning |
 | Chrony with `-x` (containers share the host clock) | Chrony steers the clock |
 | Generated secrets in `lab/.secrets/` | Vault or a secrets manager |
 | The ISP's dnsmasq stands in for public DNS and knows one name | The ISP's or a public resolver |

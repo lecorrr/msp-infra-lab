@@ -43,7 +43,7 @@ flowchart LR
 | Monitoring | Prometheus over the tunnels: node, HAProxy, PostgreSQL, SNMP from routers, ICMP, HTTP and DNS probes; alert rules linked to runbooks and unit-tested with `promtool`; Grafana dashboard |
 | Backup and DR | Nightly `pg_dump` from the replica to HQ with retention and staleness alerts; a weekly restore test into a throwaway PostgreSQL server, which CI also runs and compares table by table with the source; drills that take away an application server and the database primary, measure what clients and the data lost, and wait for the alert in Alertmanager |
 | Config management | RouterOS exports versioned in git with drift reports (`msptools routeros-backup`) |
-| Verification | 35 allow/deny checks run from inside the network (`tests/network/matrix.yml`); a second Ansible run must change nothing; the live monitoring must show every target up, every alert rule reading real series and nothing firing (`msptools monitoring-check`); a fresh backup must restore and match the source; both drills must pass |
+| Verification | 35 allow/deny checks run from inside the network (`tests/network/matrix.yml`); a second Ansible run must change nothing; the live monitoring must show every target up, every alert rule reading real series and nothing firing (`msptools monitoring-check`); a fresh backup must restore and match the source; both drills must pass; the same checkout deployed again, with a secret left empty as a power cut leaves it, must configure and pass the matrix and the monitoring check |
 
 ## What a CI run shows
 
@@ -79,6 +79,11 @@ make lab-down
 The steps of `lab-all` can be run one at a time (`lab-up`, `lab-configure`, `lab-idempotency`,
 `lab-test`, `lab-monitoring`, `lab-backup`, `lab-restore`, `lab-lb-drill`, `lab-drill`). Reports land in `lab/artifacts/`. Grafana is on
 `http://172.30.30.12:3000` (user `admin`, password in `lab/.secrets/grafana_admin`).
+
+`lab-up` replaces every node, so it forgets what the old ones handed out (their SSH host keys
+and the firewall's API key) and keeps the passwords and keys that Ansible installs on the new
+ones. A run cut short by a power cut or Ctrl-C needs no cleanup: run it again. A download that
+did not finish is fetched again, and a secret left empty is made again.
 
 ## Development
 

@@ -4,3 +4,5 @@
 opnsense_validate_certs: false
 opnsense_ca_file: ""
 opnsense_spec_file: "{{ lab_secrets_dir }}/opnsense-{{ inventory_hostname }}-spec.json"
+# Gateway through which the management network is reached; empty means the default route.
+opnsense_mgmt_gateway: ""

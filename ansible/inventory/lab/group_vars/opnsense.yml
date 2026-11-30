@@ -7,3 +7,7 @@ opnsense_api_user: root
 opnsense_root_password: opnsense
 opnsense_api_url: "https://{{ ansible_host }}"
 opnsense_api_key_file: "{{ lab_secrets_dir }}/opnsense-{{ inventory_hostname }}.json"
+# vrnetlab hands management connections to the firewall with the client's own address, so the
+# replies must leave through the management port (whose DHCP gateway OPNsense calls LAN_DHCP),
+# not through the WAN once that becomes the default route.
+opnsense_mgmt_gateway: LAN_DHCP

@@ -58,6 +58,7 @@ Every row is a check in `tests/network/matrix.yml`.
 | `admin/admin` on CHR, `root/opnsense` on OPNsense | Named accounts; passwords and keys in Ansible Vault |
 | RouterOS API on 8728 over the management network | `api-ssl` (8729) with a certificate, `routeros_api_tls: true` |
 | OPNsense self-signed certificate, `--insecure` | CA-signed GUI certificate, `opnsense_ca_file` |
+| Static route to the management network via the LAN port's DHCP gateway (`opnsense_mgmt_gateway`) | Management over the WireGuard tunnel or a dedicated management interface |
 | `accept-new` host keys in a disposable known_hosts | Pinned host keys from provisioning |
 | Chrony with `-x` (containers share the host clock) | Chrony steers the clock |
 | Generated secrets in `lab/.secrets/` | Vault or a secrets manager |

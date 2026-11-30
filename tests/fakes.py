@@ -56,6 +56,7 @@ class FakeOpnsense:
             "opt1": {"identifier": "opt1", "if": "vtnet2", "descr": "SITEB_LAN"},
         }
         self.tables: dict[str, dict[str, dict[str, str]]] = {
+            "route": {},
             "gateway": {},
             "client": {},
             "server": {},
@@ -68,6 +69,9 @@ class FakeOpnsense:
         }
         self.general = {"enabled": "0"}
         self.applied: list[str] = []
+        # every write and reconfigure in order, e.g. "add route", "routes/routes/reconfigure"
+        self.events: list[str] = []
+        self.failing_service: str | None = None
         self.read_timeouts: dict[str, float | None] = {}
         self.writes = 0
 
@@ -83,20 +87,20 @@ class FakeOpnsense:
             return httpx.Response(404, text="not found")
         return httpx.Response(200, json=reply)
 
-    def _route(self, method: str, path: str, body: dict[str, Any]) -> Any:  # noqa: C901, PLR0911
-        tables = {
-            "routing/settings/": ("gateway", "gateway", "gateway_item"),
-            "wireguard/client/": ("client", "client", "client"),
-            "wireguard/server/": ("server", "server", "server"),
-            "firewall/filter/": ("rule", "rule", "rule"),
+    def _route(self, method: str, path: str, body: dict[str, Any]) -> Any:
+        # each controller answers in its own shape, as OPNsense 26.7 does
+        services = {
+            "routes/routes/reconfigure": {"status": "ok"},
+            "routing/settings/reconfigure": {"status": "ok"},
+            "wireguard/service/reconfigure": {"result": "ok"},
+            "firewall/filter/apply": {"status": "OK\n"},
         }
-        if path in {
-            "routing/settings/reconfigure",
-            "wireguard/service/reconfigure",
-            "firewall/filter/apply",
-        }:
+        if path in services:
             self.applied.append(path)
-            return {"status": "ok"}
+            self.events.append(path)
+            if path == self.failing_service:
+                return {"status": "error reloading routes (exit 1)"}
+            return services[path]
         if path == "interfaces/assignment/search_item":
             return {"rows": [{"uuid": k, **v} for k, v in self.interfaces.items()]}
         if path == "wireguard/general/get":
@@ -105,29 +109,43 @@ class FakeOpnsense:
             self.general.update(body["general"])
             self.writes += 1
             return {"result": "saved"}
-        for prefix, (table, noun, wrapper) in tables.items():
+        return self._crud(path, body)
+
+    def _crud(self, path: str, body: dict[str, Any]) -> Any:  # noqa: PLR0911
+        # prefix -> (table, wrapper, action stem); the routes API spells its actions searchroute
+        tables = {
+            "routes/routes/": ("route", "route", "route"),
+            "routing/settings/": ("gateway", "gateway_item", "_gateway"),
+            "wireguard/client/": ("client", "client", "_client"),
+            "wireguard/server/": ("server", "server", "_server"),
+            "firewall/filter/": ("rule", "rule", "_rule"),
+        }
+        for prefix, (table, wrapper, stem) in tables.items():
             if not path.startswith(prefix):
                 continue
             action = path.removeprefix(prefix)
             store = self.tables[table]
-            if action == f"search_{noun}":
+            if action == f"search{stem}":
                 return {"rows": [{"uuid": u, **r} for u, r in store.items()]}
-            if action.startswith(f"get_{noun}/"):
+            if action.startswith(f"get{stem}/"):
                 return {wrapper: _render(store[action.split("/")[1]], self._relations())}
-            if action == f"add_{noun}":
+            if action == f"add{stem}":
                 if "name" in body[wrapper] and body[wrapper]["name"] == "invalid-name":
                     return {"result": "failed", "validations": {f"{wrapper}.name": "bad"}}
                 new_id = str(uuid.uuid4())
                 store[new_id] = dict(body[wrapper])
                 self.writes += 1
+                self.events.append(f"add {table}")
                 return {"result": "saved", "uuid": new_id}
-            if action.startswith(f"set_{noun}/"):
+            if action.startswith(f"set{stem}/"):
                 store[action.split("/")[1]].update(body[wrapper])
                 self.writes += 1
+                self.events.append(f"set {table}")
                 return {"result": "saved"}
-            if action.startswith(f"del_{noun}/"):
+            if action.startswith(f"del{stem}/"):
                 del store[action.split("/")[1]]
                 self.writes += 1
+                self.events.append(f"delete {table}")
                 return {"result": "deleted"}
         return None
 
@@ -250,6 +268,12 @@ SPEC: dict[str, Any] = {
                 "subnet": 24,
             },
         },
+    ],
+    "routes": [
+        {
+            "description": "msp: management network",
+            "settings": {"network": "172.30.30.0/24", "gateway": "LAN_DHCP"},
+        }
     ],
     "gateways": [
         {

@@ -40,10 +40,39 @@ def test_first_apply_builds_everything_reconfiguring_each_phase(fake: FakeOpnsen
     assert server["peers"] == next(iter(fake.tables["client"]))
     assert fake.general == {"enabled": "1"}
     assert fake.applied == [
+        "routes/routes/reconfigure",
         "routing/settings/reconfigure",
         "wireguard/service/reconfigure",
         "firewall/filter/apply",
     ]
+
+
+def test_management_route_is_live_before_the_default_gateway_moves(fake: FakeOpnsense) -> None:
+    _apply(fake)
+
+    route = next(iter(fake.tables["route"].values()))
+    assert route == {
+        "descr": "msp: management network",
+        "network": "172.30.30.0/24",
+        "gateway": "LAN_DHCP",
+    }
+    assert fake.events.index("routes/routes/reconfigure") < fake.events.index("add gateway")
+
+
+def test_stale_managed_routes_are_removed(fake: FakeOpnsense) -> None:
+    _apply(fake)
+
+    assert _apply(fake, {**SPEC, "routes": []}) == ["delete route msp: management network"]
+    assert fake.tables["route"] == {}
+    assert fake.applied[-1] == "routes/routes/reconfigure"
+
+
+def test_a_failed_reconfigure_stops_the_run(fake: FakeOpnsense) -> None:
+    fake.failing_service = "routes/routes/reconfigure"
+
+    with pytest.raises(ApiError, match=r"routes/reconfigure reported .*error reloading routes"):
+        _apply(fake)
+    assert "add gateway" not in fake.events
 
 
 def test_reconfigure_calls_may_wait_for_reloads_already_running(fake: FakeOpnsense) -> None:
@@ -124,6 +153,8 @@ def test_duplicate_objects_on_the_firewall_are_reported(fake: FakeOpnsense) -> N
         ({"interfaces": [{"device": "vtnet2", "settings": {"if": "x"}}]}, "settings.if"),
         ({"rules": [{"description": "LAN out"}]}, "must start with 'msp:'"),
         ({"rules": [{"description": "msp: a"}, {"description": "msp: a"}]}, "duplicate rule"),
+        ({"routes": [{"description": "msp: a"}, {"description": "msp: a"}]}, "duplicate route"),
+        ({"routes": [{"description": "management"}]}, "must start with 'msp:'"),
         ({"wireguard_servers": [{"name": "wg", "peers": ["ghost"]}]}, "unknown peers ghost"),
         ({"gateways": [{"name": "bad name"}]}, "name"),
         ({"colour": "blue"}, "colour"),

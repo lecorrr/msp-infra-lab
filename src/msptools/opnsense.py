@@ -35,8 +35,7 @@ log = logging.getLogger(__name__)
 
 MANAGED_PREFIX = "msp:"
 Scalar = str | int | bool
-# A reconfigure queues behind any firewall reload already running (OPNsense serialises them),
-# such as the one a newly configured interface starts when its link comes up, and OPNsense
+# Reconfiguring a subsystem also reloads the firewall, one reload at a time, and OPNsense
 # gives each action behind an API call up to 120 s.
 SERVICE_TIMEOUT_S = 180.0
 
@@ -87,7 +86,9 @@ class WireguardServerSpec(NamedSpec):
     peers: list[str] = Field(default_factory=list)
 
 
-class RuleSpec(_Spec):
+class DescribedSpec(_Spec):
+    """A static route or rule. These have no name, so the description identifies them."""
+
     description: Annotated[str, Field(min_length=1)]
     settings: dict[str, Scalar] = Field(default_factory=dict)
 
@@ -95,24 +96,26 @@ class RuleSpec(_Spec):
     @classmethod
     def _managed(cls, value: str) -> str:
         if not value.startswith(MANAGED_PREFIX):
-            raise ValueError(f"managed rule descriptions must start with {MANAGED_PREFIX!r}")
+            raise ValueError(f"managed descriptions must start with {MANAGED_PREFIX!r}")
         return value
 
 
 class FirewallSpec(_Spec):
     interfaces: list[InterfaceSpec] = Field(default_factory=list)
+    routes: list[DescribedSpec] = Field(default_factory=list)
     gateways: list[NamedSpec] = Field(default_factory=list)
     wireguard_enabled: bool | None = None
     wireguard_peers: list[NamedSpec] = Field(default_factory=list)
     wireguard_servers: list[WireguardServerSpec] = Field(default_factory=list)
-    rules: list[RuleSpec] = Field(default_factory=list)
+    rules: list[DescribedSpec] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
-        descriptions = [r.description for r in self.rules]
-        duplicates = sorted({d for d in descriptions if descriptions.count(d) > 1})
-        if duplicates:
-            raise ValueError(f"duplicate rule descriptions: {', '.join(duplicates)}")
+        for kind, items in (("route", self.routes), ("rule", self.rules)):
+            descriptions = [i.description for i in items]
+            duplicates = sorted({d for d in descriptions if descriptions.count(d) > 1})
+            if duplicates:
+                raise ValueError(f"duplicate {kind} descriptions: {', '.join(duplicates)}")
         peer_names = {p.name for p in self.wireguard_peers}
         for server in self.wireguard_servers:
             unknown = sorted(set(server.peers) - peer_names)
@@ -247,8 +250,20 @@ class _Kind:
     wrapper: str
     key_field: str
     service: str
+    delete: str = ""
 
 
+ROUTE = _Kind(
+    "route",
+    "routes/routes/searchroute",
+    "routes/routes/getroute",
+    "routes/routes/addroute",
+    "routes/routes/setroute",
+    "route",
+    "descr",
+    "routes/routes/reconfigure",
+    "routes/routes/delroute",
+)
 GATEWAY = _Kind(
     "gateway",
     "routing/settings/search_gateway",
@@ -280,6 +295,7 @@ WG_SERVER = _Kind(
     "wireguard/service/reconfigure",
 )
 _SERVICE_ORDER = [
+    "routes/routes/reconfigure",
     "routing/settings/reconfigure",
     "wireguard/service/reconfigure",
     "firewall/filter/apply",
@@ -294,6 +310,7 @@ RULE = _Kind(
     "rule",
     "description",
     "firewall/filter/apply",
+    "firewall/filter/del_rule",
 )
 
 
@@ -307,11 +324,14 @@ class Applier:
         """Apply in phases, reconfiguring each subsystem before the next phase depends on it.
 
         Interfaces are configured beforehand by configure_interfaces; here the assignments are
-        only read, to resolve '@device' in rules. Rules come last because they reference
-        interfaces, and the "wireguard" interface group exists only after the WireGuard
-        service has been reconfigured once.
+        only read, to resolve '@device' in rules. Static routes come before gateways: a new
+        default gateway must not take away the route our own API connection returns by.
+        Rules come last because they reference interfaces, and the "wireguard" interface
+        group exists only after the WireGuard service has been reconfigured once.
         """
         devices = _devices(self._api.rows("interfaces/assignment/search_item"))
+        self._ensure_described(ROUTE, spec.routes, devices)
+        self._flush()
         for gateway in spec.gateways:
             self._ensure(
                 GATEWAY, gateway.name, {k: _as_api_value(v) for k, v in gateway.settings.items()}
@@ -330,7 +350,7 @@ class Applier:
             values["peers"] = ",".join(peer_ids[name] for name in server.peers)
             self._ensure(WG_SERVER, server.name, values)
         self._flush()
-        self._ensure_rules(spec.rules, devices)
+        self._ensure_described(RULE, spec.rules, devices)
         self._flush()
         return self._plan.changes
 
@@ -373,21 +393,24 @@ class Applier:
             if not self._dry_run:
                 self._api.save("wireguard/general/set", "general", want)
 
-    def _ensure_rules(self, rules: list[RuleSpec], devices: Mapping[str, str]) -> None:
+    def _ensure_described(
+        self, kind: _Kind, items: Sequence[DescribedSpec], devices: Mapping[str, str]
+    ) -> None:
+        """Ensure each item, then delete managed items of this kind that the spec dropped."""
         wanted = set()
-        for rule in rules:
+        for item in items:
             values = {
-                k: self._resolve(rule.description, _as_api_value(v), devices)
-                for k, v in rule.settings.items()
+                k: self._resolve(item.description, _as_api_value(v), devices)
+                for k, v in item.settings.items()
             }
-            self._ensure(RULE, rule.description, values)
-            wanted.add(rule.description)
-        for row in self._api.rows(RULE.search):
-            description = str(row.get("description", ""))
+            self._ensure(kind, item.description, values)
+            wanted.add(item.description)
+        for row in self._api.rows(kind.search):
+            description = str(row.get(kind.key_field, ""))
             if description.startswith(MANAGED_PREFIX) and description not in wanted:
-                self._record(Change(RULE.label, description, "delete"), RULE.service)
+                self._record(Change(kind.label, description, "delete"), kind.service)
                 if not self._dry_run:
-                    self._api.call("POST", f"firewall/filter/del_rule/{row['uuid']}", {})
+                    self._api.call("POST", f"{kind.delete}/{row['uuid']}", {})
 
     def _resolve(self, description: str, value: str, devices: Mapping[str, str]) -> str:
         """'@vtnet2' in a rule stands for whatever identifier that device was assigned (opt1)."""
@@ -407,7 +430,14 @@ class Applier:
     def _flush(self) -> None:
         for service in sorted(self._plan.reconfigure, key=_SERVICE_ORDER.index):
             if not self._dry_run:
-                self._api.call("POST", service, {}, timeout_s=SERVICE_TIMEOUT_S)
+                reply = self._api.call("POST", service, {}, timeout_s=SERVICE_TIMEOUT_S)
+                # "status" or "result" depending on the controller; the firewall passes
+                # configd's own answer through, which is "OK" on success
+                status = (
+                    reply.get("status", reply.get("result")) if isinstance(reply, dict) else None
+                )
+                if str(status).strip().lower() != "ok":
+                    raise ApiError(f"POST /api/{service} reported {json.dumps(reply)[:300]}")
         self._plan.reconfigure.clear()
 
 

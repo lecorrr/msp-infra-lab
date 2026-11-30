@@ -18,6 +18,13 @@ interfaces:
       enable: true
       ipaddr: {{ opnsense_lan.address.split('/')[0] }}
       subnet: {{ opnsense_lan.address.split('/')[1] }}
+{% if opnsense_mgmt_gateway %}
+routes:
+  - description: "msp: management network"
+    settings:
+      network: {{ msp_mgmt_subnet }}
+      gateway: {{ opnsense_mgmt_gateway }}
+{% endif %}
 gateways:
   - name: {{ wan_gateway }}
     settings:

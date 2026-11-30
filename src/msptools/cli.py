@@ -65,15 +65,36 @@ def _cmd_routeros_backup(args: argparse.Namespace) -> int:
     return EXIT_FAILED if drift and args.fail_on_drift else EXIT_OK
 
 
+def _print_changes(changes: Sequence[opnsense.Change], *, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps({"changed": bool(changes), "changes": [str(c) for c in changes]}))
+    else:
+        print("\n".join(str(c) for c in changes) or "no changes")
+
+
+def _firewall(args: argparse.Namespace) -> tuple[Host, SshTarget]:
+    host = load_inventory(args.inventory).host(args.host)
+    password = os.environ.get(args.password_env, "")
+    if not password:
+        raise ConfigError(f"environment variable {args.password_env} is empty")
+    return host, host.ssh_target(password=password, user_var="opnsense_ssh_user")
+
+
 def _cmd_opnsense_apply(args: argparse.Namespace) -> int:
     spec = opnsense.load_spec(args.spec)
     verify: bool | str = str(args.ca) if args.ca else not args.insecure
     with opnsense.build_client(args.url, args.key_file, verify=verify) as http:
         changes = opnsense.Applier(opnsense.OpnsenseClient(http), dry_run=args.dry_run).apply(spec)
-    if args.json:
-        print(json.dumps({"changed": bool(changes), "changes": [str(c) for c in changes]}))
-    else:
-        print("\n".join(str(c) for c in changes) or "no changes")
+    _print_changes(changes, as_json=args.json)
+    return EXIT_OK
+
+
+def _cmd_opnsense_interfaces(args: argparse.Namespace) -> int:
+    spec = opnsense.load_spec(args.spec)
+    _, target = _firewall(args)
+    with _factory(args)(target) as runner:
+        changes = opnsense.configure_interfaces(runner, spec.interfaces, dry_run=args.dry_run)
+    _print_changes(changes, as_json=args.json)
     return EXIT_OK
 
 
@@ -82,11 +103,7 @@ def _cmd_opnsense_bootstrap(args: argparse.Namespace) -> int:
         opnsense.read_api_key(args.out)
         print(f"{args.out}: key exists")
         return EXIT_OK
-    host = load_inventory(args.inventory).host(args.host)
-    password = os.environ.get(args.password_env, "")
-    if not password:
-        raise ConfigError(f"environment variable {args.password_env} is empty")
-    target = host.ssh_target(password=password, user_var="opnsense_ssh_user")
+    host, target = _firewall(args)
     with _factory(args)(target) as runner:
         key, secret = opnsense.bootstrap_api_key(runner, host.get_str("opnsense_api_user"))
     opnsense.write_api_key(args.out, key, secret)
@@ -130,6 +147,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "wg-key": _cmd_wg_key,
     "routeros-backup": _cmd_routeros_backup,
     "opnsense-apply": _cmd_opnsense_apply,
+    "opnsense-interfaces": _cmd_opnsense_interfaces,
     "opnsense-bootstrap": _cmd_opnsense_bootstrap,
     "reachability": _cmd_reachability,
     "dr-drill": _cmd_dr_drill,
@@ -176,6 +194,15 @@ def build_parser() -> argparse.ArgumentParser:
     tls.add_argument("--insecure", action="store_true", help="skip TLS verification (lab only)")
     opn.add_argument("--dry-run", action="store_true")
     opn.add_argument("--json", action="store_true")
+
+    ifs = sub.add_parser(
+        "opnsense-interfaces", parents=[ssh], help="assign and address OPNsense interfaces over SSH"
+    )
+    ifs.add_argument("--host", required=True, help="firewall name in the inventory")
+    ifs.add_argument("--password-env", required=True, help="variable holding the SSH password")
+    ifs.add_argument("--spec", type=Path, required=True)
+    ifs.add_argument("--dry-run", action="store_true")
+    ifs.add_argument("--json", action="store_true")
 
     boot = sub.add_parser("opnsense-bootstrap", parents=[ssh], help="create an API key over SSH")
     boot.add_argument("--host", required=True, help="firewall name in the inventory")

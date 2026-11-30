@@ -40,7 +40,9 @@ class SshTarget:
 class Runner(Protocol):
     """Runs commands on one host. Implementations are used as context managers."""
 
-    def run(self, command: str, timeout_s: float | None = None) -> CommandResult: ...
+    def run(
+        self, command: str, timeout_s: float | None = None, stdin: str | None = None
+    ) -> CommandResult: ...
 
     def __enter__(self) -> Self: ...
 
@@ -121,15 +123,20 @@ class SshRunner:
             self._client.close()
             self._client = None
 
-    def run(self, command: str, timeout_s: float | None = None) -> CommandResult:
+    def run(
+        self, command: str, timeout_s: float | None = None, stdin: str | None = None
+    ) -> CommandResult:
         if self._client is None:
             raise RemoteError(f"{self._target.name}: runner used outside its context manager")
         log.debug("%s: %s", self._target.name, command)
         try:
             # Commands come from this package or from checked lab files, never from a network peer.
-            _, stdout, stderr = self._client.exec_command(
+            channel_in, stdout, stderr = self._client.exec_command(
                 command, timeout=timeout_s or self._timeout_s
             )
+            if stdin is not None:
+                channel_in.write(stdin)
+                channel_in.channel.shutdown_write()
             exit_code = stdout.channel.recv_exit_status()
             out = stdout.read().decode("utf-8", errors="replace")
             err = stderr.read().decode("utf-8", errors="replace")

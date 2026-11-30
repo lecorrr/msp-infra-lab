@@ -1,21 +1,27 @@
-"""Desired-state configuration of OPNsense over its REST API.
+"""Desired-state configuration of OPNsense.
 
 The spec lists interfaces, gateways, WireGuard instances and peers, and firewall rules. Each
 object is matched by a stable key (interface identifier or device, gateway and WireGuard name,
-rule description), created when missing, updated only in the fields the spec sets, and the
-affected subsystem is reconfigured once at the end. Rules whose description starts with the
-managed prefix and that are no longer in the spec are deleted; other rules are left alone.
-OPNsense validates every change itself and its messages are passed through unchanged.
+rule description), created when missing and updated only in the fields the spec sets.
+
+Interfaces go over SSH: OPNsense 26.7 has no API for interface addresses, so a PHP script
+edits config.xml and applies it with the functions the console menu uses. Everything else
+goes through the REST API, where each affected subsystem is reconfigured once per phase.
+Rules whose description starts with the managed prefix and that are no longer in the spec are
+deleted; other rules are left alone. OPNsense validates every API change itself and its
+messages are passed through unchanged.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
 import shlex
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from importlib import resources
 from pathlib import Path
 from typing import Annotated, Any, Self
 
@@ -44,6 +50,12 @@ class _Spec(BaseModel):
 
 
 class InterfaceSpec(_Spec):
+    """An interface by identifier (wan) or by device (vtnet2, assigned as the next optN).
+
+    Settings are the interface's config.xml fields (descr, enable, ipaddr, subnet, gateway,
+    blockpriv, blockbogons); true is stored as "1" and false removes the field.
+    """
+
     identifier: str | None = None
     device: str | None = None
     settings: dict[str, Scalar] = Field(default_factory=dict)
@@ -86,9 +98,6 @@ class RuleSpec(_Spec):
 class FirewallSpec(_Spec):
     interfaces: list[InterfaceSpec] = Field(default_factory=list)
     gateways: list[NamedSpec] = Field(default_factory=list)
-    # interface identifier -> gateway name; set after gateways exist (the WAN needs its
-    # upstream gateway for OPNsense to generate automatic outbound NAT)
-    interface_upstreams: dict[str, str] = Field(default_factory=dict)
     wireguard_enabled: bool | None = None
     wireguard_peers: list[NamedSpec] = Field(default_factory=list)
     wireguard_servers: list[WireguardServerSpec] = Field(default_factory=list)
@@ -254,7 +263,6 @@ WG_SERVER = _Kind(
     "wireguard/service/reconfigure",
 )
 _SERVICE_ORDER = [
-    "interfaces/assignment/reconfigure",
     "routing/settings/reconfigure",
     "wireguard/service/reconfigure",
     "firewall/filter/apply",
@@ -281,18 +289,16 @@ class Applier:
     def apply(self, spec: FirewallSpec) -> list[Change]:
         """Apply in phases, reconfiguring each subsystem before the next phase depends on it.
 
-        Rules come last because they reference interfaces, and the "wireguard" interface group
-        exists only after the WireGuard service has been reconfigured once.
+        Interfaces are configured beforehand by configure_interfaces; here the assignments are
+        only read, to resolve '@device' in rules. Rules come last because they reference
+        interfaces, and the "wireguard" interface group exists only after the WireGuard
+        service has been reconfigured once.
         """
-        devices = self._ensure_interfaces(spec.interfaces)
-        self._flush()
+        devices = _devices(self._api.rows("interfaces/assignment/search_item"))
         for gateway in spec.gateways:
             self._ensure(
                 GATEWAY, gateway.name, {k: _as_api_value(v) for k, v in gateway.settings.items()}
             )
-        self._flush()
-        for ident, gateway_name in spec.interface_upstreams.items():
-            self._ensure_interface_setting(ident, "gateway", gateway_name)
         self._flush()
         if spec.wireguard_enabled is not None:
             self._ensure_wireguard_enabled(spec.wireguard_enabled)
@@ -340,17 +346,6 @@ class Applier:
                 self._api.save(f"{kind.set}/{uuid}", kind.wrapper, changed)
         return uuid
 
-    def _ensure_interface_setting(self, ident: str, key: str, value: str) -> None:
-        changed = differences(
-            self._api.model(f"interfaces/assignment/get_item/{ident}", "interface"), {key: value}
-        )
-        if changed:
-            self._record(
-                Change("interface", ident, "update", (key,)), "interfaces/assignment/reconfigure"
-            )
-            if not self._dry_run:
-                self._api.save(f"interfaces/assignment/set_item/{ident}", "interface", changed)
-
     def _ensure_wireguard_enabled(self, enabled: bool) -> None:
         want = {"enabled": _as_api_value(enabled)}
         if differences(self._api.model("wireguard/general/get", "general"), want):
@@ -360,47 +355,6 @@ class Applier:
             )
             if not self._dry_run:
                 self._api.save("wireguard/general/set", "general", want)
-
-    def _ensure_interfaces(self, interfaces: list[InterfaceSpec]) -> dict[str, str]:
-        """Assign and configure interfaces; returns device -> identifier (vtnet2 -> opt1)."""
-        rows = self._api.rows("interfaces/assignment/search_item")
-        by_device = _devices(rows)
-        known = set(by_device.values())
-        for spec in interfaces:
-            values = {k: _as_api_value(v) for k, v in spec.settings.items()}
-            if spec.identifier is not None:
-                if spec.identifier not in known:
-                    raise ApiError(f"interface {spec.identifier} is not assigned on the firewall")
-                ident = spec.identifier
-            elif spec.device in by_device:
-                ident = by_device[spec.device]
-            else:
-                self._record(
-                    Change("interface", str(spec.device), "assign"),
-                    "interfaces/assignment/reconfigure",
-                )
-                if self._dry_run:
-                    by_device[str(spec.device)] = f"<new {spec.device}>"
-                    continue
-                self._api.save(
-                    "interfaces/assignment/add_item",
-                    "interface",
-                    {"if": str(spec.device), **values},
-                )
-                refreshed = self._api.rows("interfaces/assignment/search_item")
-                by_device = _devices(refreshed)
-                continue
-            changed = differences(
-                self._api.model(f"interfaces/assignment/get_item/{ident}", "interface"), values
-            )
-            if changed:
-                self._record(
-                    Change("interface", ident, "update", tuple(sorted(changed))),
-                    "interfaces/assignment/reconfigure",
-                )
-                if not self._dry_run:
-                    self._api.save(f"interfaces/assignment/set_item/{ident}", "interface", changed)
-        return by_device
 
     def _ensure_rules(self, rules: list[RuleSpec], devices: Mapping[str, str]) -> None:
         wanted = set()
@@ -418,15 +372,20 @@ class Applier:
                 if not self._dry_run:
                     self._api.call("POST", f"firewall/filter/del_rule/{row['uuid']}", {})
 
-    @staticmethod
-    def _resolve(description: str, value: str, devices: Mapping[str, str]) -> str:
+    def _resolve(self, description: str, value: str, devices: Mapping[str, str]) -> str:
         """'@vtnet2' in a rule stands for whatever identifier that device was assigned (opt1)."""
         if not value.startswith("@"):
             return value
         device = value[1:]
-        if device not in devices:
-            raise ConfigError(f"rule {description!r}: no interface assigned to {device}")
-        return devices[device]
+        if device in devices:
+            return devices[device]
+        if self._dry_run:
+            # a dry run of configure_interfaces reports the assignment without making it
+            return f"<unassigned {device}>"
+        raise ConfigError(
+            f"rule {description!r}: no interface assigned to {device}; "
+            "configure the interfaces first (msptools opnsense-interfaces)"
+        )
 
     def _flush(self) -> None:
         for service in sorted(self._plan.reconfigure, key=_SERVICE_ORDER.index):
@@ -435,35 +394,74 @@ class Applier:
         self._plan.reconfigure.clear()
 
 
-# Runs on the firewall through `php -r`. It uses OPNsense's own user model, exactly as the API
-# endpoint auth/user/add_api_key does, so the key is stored hashed in config.xml.
-_BOOTSTRAP_PHP = (
-    "require_once('legacy_bindings.inc');"
-    "use OPNsense\\Core\\Config; use OPNsense\\Auth\\User;"
-    "Config::getInstance()->lock();"
-    "$mdl = new User(); $user = $mdl->getUserByName($argv[1]);"
-    'if ($user === null) { fwrite(STDERR, "no such user\\n"); exit(1); }'
-    "$k = $user->apikeys->add(); $mdl->serializeToConfig(false, true);"
-    "Config::getInstance()->save();"
-    "echo json_encode(['key' => $k['key'], 'secret' => $k['secret']]), PHP_EOL;"
-)
+PHP = "/usr/local/bin/php"
+
+
+def _run_php(
+    runner: Runner, script: str, args: Sequence[str], what: str, *, timeout_s: float
+) -> Any:
+    """Run a bundled script from msptools/php on the firewall; returns the JSON it printed last.
+
+    The script goes in on stdin, so the root login shell (csh) only parses `php -- args`.
+    OPNsense functions may print progress first, so only the last line is the result.
+    """
+    source = resources.files("msptools").joinpath("php", script).read_text(encoding="utf-8")
+    command = " ".join([PHP, "--", *(shlex.quote(a) for a in args)])
+    result = runner.run(command, timeout_s=timeout_s, stdin=source)
+    if not result.ok:
+        # PHP prints fatal errors on stdout unless display_errors says otherwise
+        detail = result.stderr.strip() or result.stdout.strip()[-300:]
+        raise ApiError(f"{what} failed: {detail or f'exit {result.exit_code}'}")
+    lines = result.stdout.strip().splitlines()
+    try:
+        return json.loads(lines[-1]) if lines else None
+    except json.JSONDecodeError as e:
+        raise ApiError(f"{what} returned {result.stdout[-300:]!r}") from e
 
 
 def bootstrap_api_key(runner: Runner, username: str) -> tuple[str, str]:
     """Create an API key for an existing OPNsense user over SSH; returns (key, secret)."""
-    command = f"/usr/local/bin/php -r {shlex.quote(_BOOTSTRAP_PHP)} -- {shlex.quote(username)}"
-    result = runner.run(command, timeout_s=60)
-    if not result.ok:
-        raise ApiError(f"api key bootstrap failed: {result.stderr.strip() or result.exit_code}")
-    lines = result.stdout.strip().splitlines()
+    data = _run_php(runner, "api_key.php", [username], "api key bootstrap", timeout_s=60)
     try:
-        data = json.loads(lines[-1]) if lines else {}
         key, secret = str(data["key"]), str(data["secret"])
-    except (json.JSONDecodeError, KeyError, TypeError) as e:
-        raise ApiError(f"api key bootstrap returned {result.stdout[:200]!r}") from e
+    except (KeyError, TypeError) as e:
+        raise ApiError(f"api key bootstrap returned {json.dumps(data)[:200]}") from e
     if not key or not secret:
         raise ApiError("api key bootstrap returned an empty key")
     return key, secret
+
+
+def configure_interfaces(
+    runner: Runner, interfaces: Sequence[InterfaceSpec], *, dry_run: bool = False
+) -> list[Change]:
+    """Assign and address interfaces over SSH, applying only those that changed."""
+    payload = [
+        {
+            **({"device": i.device} if i.identifier is None else {"identifier": i.identifier}),
+            "settings": {k: v if isinstance(v, bool) else str(v) for k, v in i.settings.items()},
+        }
+        for i in interfaces
+    ]
+    args = [base64.b64encode(json.dumps(payload).encode()).decode()]
+    if dry_run:
+        args.append("dry-run")
+    # Applying an address also reloads the services bound to it, which is slow on a small VM.
+    data = _run_php(runner, "interfaces.php", args, "interface configuration", timeout_s=300)
+    try:
+        changes = [
+            Change(
+                "interface",
+                c["interface"] if c["action"] == "update" else f"{c['device']} as {c['interface']}",
+                c["action"],
+                tuple(sorted(c["fields"])),
+            )
+            for c in data["changes"]
+        ]
+    except (KeyError, TypeError) as e:
+        raise ApiError(f"interface configuration returned {json.dumps(data)[:200]}") from e
+    for change in changes:
+        log.info("%s%s", "[dry run] " if dry_run else "", change)
+    return changes
 
 
 def write_api_key(path: Path, key: str, secret: str) -> None:

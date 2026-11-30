@@ -1,10 +1,14 @@
 {% set wg = msp_wireguard %}
 {% set me = wg.members[inventory_hostname] %}
+{% set wan_gateway = 'WAN_GW' %}
+# Interface settings are config.xml fields, applied over SSH (see msptools.opnsense).
 interfaces:
   - identifier: wan
     settings:
-      type4: staticv4
-      ipaddr: {{ opnsense_wan.address }}
+      ipaddr: {{ opnsense_wan.address.split('/')[0] }}
+      subnet: {{ opnsense_wan.address.split('/')[1] }}
+      # The upstream gateway marks the WAN for automatic outbound NAT.
+      gateway: {{ wan_gateway }}
       # Lab WAN addresses come from 203.0.113.0/24 (TEST-NET-3), which the bogon list blocks.
       blockpriv: false
       blockbogons: false
@@ -12,18 +16,16 @@ interfaces:
     settings:
       descr: {{ opnsense_lan.name }}
       enable: true
-      type4: staticv4
-      ipaddr: {{ opnsense_lan.address }}
+      ipaddr: {{ opnsense_lan.address.split('/')[0] }}
+      subnet: {{ opnsense_lan.address.split('/')[1] }}
 gateways:
-  - name: WAN_GW
+  - name: {{ wan_gateway }}
     settings:
       interface: wan
       ipprotocol: inet
       gateway: {{ opnsense_wan.gateway }}
       defaultgw: true
       monitor_disable: true
-interface_upstreams:
-  wan: WAN_GW
 wireguard_enabled: true
 wireguard_peers:
   - name: {{ wg.hub }}

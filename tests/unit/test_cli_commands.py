@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 import pytest
-from fakes import SPEC, Cluster, FakeOpnsense
+from fakes import NANO_INTERFACES, SPEC, Cluster, FakeOpnsense, FirewallShell
 from helpers import FIXTURES, ROOT, FakeRunner, fail, ok
 
 from msptools import cli, opnsense
@@ -143,6 +143,35 @@ def test_opnsense_apply_command(
     assert verify_values == [False, str(key)]
 
 
+def test_opnsense_interfaces_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    firewall = FirewallShell(tmp_path, NANO_INTERFACES)
+    seen = _use_runners(monkeypatch, lambda t: firewall)
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps(SPEC), encoding="utf-8")
+    monkeypatch.setenv("FW_PW", "opnsense")
+    args = [
+        "opnsense-interfaces",
+        *_ssh_args(tmp_path),
+        "--host",
+        "siteb-fw",
+        "--password-env",
+        "FW_PW",
+        "--spec",
+        str(spec),
+    ]
+
+    assert cli.main([*args, "--dry-run", "--json"]) == cli.EXIT_OK
+    assert json.loads(capsys.readouterr().out)["changed"] is True
+    assert firewall.interfaces == NANO_INTERFACES
+    assert cli.main([*args, "--json"]) == cli.EXIT_OK
+    assert len(json.loads(capsys.readouterr().out)["changes"]) == 2
+    assert cli.main(args) == cli.EXIT_OK
+    assert capsys.readouterr().out.strip() == "no changes"
+    assert (seen[0].name, seen[0].username, seen[0].password) == ("siteb-fw", "root", "opnsense")
+
+
 def test_opnsense_bootstrap_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -191,6 +220,51 @@ def test_ssh_runner_outside_context_is_refused(tmp_path: Path) -> None:
     runner = SshRunner(SshTarget("r1", "127.0.0.1", "admin"), known_hosts=tmp_path / "kh")
     with pytest.raises(RemoteError, match="outside its context manager"):
         runner.run("true")
+
+
+class _Channel:
+    def __init__(self) -> None:
+        self.eof_sent = False
+
+    def recv_exit_status(self) -> int:
+        return 0
+
+    def shutdown_write(self) -> None:
+        self.eof_sent = True
+
+
+class _ChannelFile:
+    def __init__(self, channel: _Channel, data: bytes = b"") -> None:
+        self.channel, self._data = channel, data
+        self.written: list[str] = []
+
+    def write(self, data: str) -> None:
+        self.written.append(data)
+
+    def read(self) -> bytes:
+        return self._data
+
+
+def test_ssh_runner_feeds_stdin_then_signals_end_of_input(tmp_path: Path) -> None:
+    channel = _Channel()
+    stdin, stdout, stderr = (
+        _ChannelFile(channel),
+        _ChannelFile(channel, b"done\n"),
+        _ChannelFile(channel),
+    )
+
+    class Client:
+        def exec_command(self, command: str, timeout: float) -> tuple[_ChannelFile, ...]:
+            return stdin, stdout, stderr
+
+    runner = SshRunner(SshTarget("fw", "127.0.0.1", "root"), known_hosts=tmp_path / "kh")
+    runner._client = Client()  # type: ignore[assignment]
+
+    result = runner.run("/usr/local/bin/php --", stdin="<?php echo 1;")
+
+    assert stdin.written == ["<?php echo 1;"]
+    assert channel.eof_sent
+    assert (result.exit_code, result.stdout) == (0, "done\n")
 
 
 def test_real_factory_builds_ssh_runners(tmp_path: Path) -> None:

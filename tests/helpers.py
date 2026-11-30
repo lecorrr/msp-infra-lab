@@ -27,6 +27,7 @@ class FakeRunner:
     def __init__(self, handler: Handler) -> None:
         self._handler = handler
         self.commands: list[str] = []
+        self.stdin: list[str | None] = []
 
     def __enter__(self) -> Self:
         return self
@@ -39,6 +40,9 @@ class FakeRunner:
     ) -> None:
         return None
 
-    def run(self, command: str, timeout_s: float | None = None) -> CommandResult:
+    def run(
+        self, command: str, timeout_s: float | None = None, stdin: str | None = None
+    ) -> CommandResult:
         self.commands.append(command)
+        self.stdin.append(stdin)
         return self._handler(command)

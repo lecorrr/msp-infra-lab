@@ -3,18 +3,24 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
+import shutil
+import subprocess
 import uuid
-from typing import Any
+from pathlib import Path
+from types import TracebackType
+from typing import Any, Self
 
 import httpx
-from helpers import FakeRunner, fail, ok
+import pytest
+from helpers import FIXTURES, FakeRunner, fail, ok
 
+from msptools import opnsense
 from msptools.ssh import CommandResult
 
 OPTION_FIELDS = {
-    "type4": ["staticv4", "dhcp", "pppoe"],
     "action": ["pass", "block", "reject"],
     "direction": ["in", "out"],
     "ipprotocol": ["inet", "inet6", "inet46"],
@@ -40,24 +46,14 @@ def _render(fields: dict[str, str], relations: dict[str, dict[str, str]]) -> dic
 
 
 class FakeOpnsense:
+    """The REST API of a firewall whose interfaces have already been assigned."""
+
     def __init__(self) -> None:
+        # what interfaces/assignment/search_item returns after configure_interfaces
         self.interfaces = {
-            "lan": {
-                "identifier": "lan",
-                "if": "vtnet0",
-                "descr": "LAN",
-                "type4": "dhcp",
-                "ipaddr": "",
-            },
-            "wan": {
-                "identifier": "wan",
-                "if": "vtnet1",
-                "descr": "WAN",
-                "type4": "dhcp",
-                "ipaddr": "",
-                "blockpriv": "1",
-                "blockbogons": "1",
-            },
+            "lan": {"identifier": "lan", "if": "vtnet0", "descr": "LAN"},
+            "wan": {"identifier": "wan", "if": "vtnet1", "descr": "WAN"},
+            "opt1": {"identifier": "opt1", "if": "vtnet2", "descr": "SITEB_LAN"},
         }
         self.tables: dict[str, dict[str, dict[str, str]]] = {
             "gateway": {},
@@ -85,7 +81,7 @@ class FakeOpnsense:
             return httpx.Response(404, text="not found")
         return httpx.Response(200, json=reply)
 
-    def _route(self, method: str, path: str, body: dict[str, Any]) -> Any:  # noqa: C901, PLR0911, PLR0912
+    def _route(self, method: str, path: str, body: dict[str, Any]) -> Any:  # noqa: C901, PLR0911
         tables = {
             "routing/settings/": ("gateway", "gateway", "gateway_item"),
             "wireguard/client/": ("client", "client", "client"),
@@ -93,7 +89,6 @@ class FakeOpnsense:
             "firewall/filter/": ("rule", "rule", "rule"),
         }
         if path in {
-            "interfaces/assignment/reconfigure",
             "routing/settings/reconfigure",
             "wireguard/service/reconfigure",
             "firewall/filter/apply",
@@ -102,20 +97,6 @@ class FakeOpnsense:
             return {"status": "ok"}
         if path == "interfaces/assignment/search_item":
             return {"rows": [{"uuid": k, **v} for k, v in self.interfaces.items()]}
-        if path.startswith("interfaces/assignment/get_item/"):
-            return {"interface": _render(self.interfaces[path.rsplit("/", 1)[1]], {})}
-        if path == "interfaces/assignment/add_item":
-            new = body["interface"]
-            if any(i["if"] == new["if"] for i in self.interfaces.values()):
-                return {"result": "failed", "validations": {"interface.if": "already assigned"}}
-            ident = f"opt{len(self.interfaces) - 1}"
-            self.interfaces[ident] = {"identifier": ident, **new}
-            self.writes += 1
-            return {"result": "saved", "uuid": ident}
-        if path.startswith("interfaces/assignment/set_item/"):
-            self.interfaces[path.rsplit("/", 1)[1]].update(body["interface"])
-            self.writes += 1
-            return {"result": "saved"}
         if path == "wireguard/general/get":
             return {"general": dict(self.general)}
         if path == "wireguard/general/set":
@@ -149,13 +130,111 @@ class FakeOpnsense:
         return None
 
 
+# interfaces of the OPNsense nano image as vrnetlab boots it: LAN for management, WAN on DHCP
+NANO_INTERFACES = {
+    "lan": {"if": "vtnet0", "descr": "LAN", "enable": "1", "ipaddr": "dhcp"},
+    "wan": {
+        "if": "vtnet1",
+        "descr": "WAN",
+        "enable": "1",
+        "ipaddr": "dhcp",
+        "blockpriv": "1",
+        "blockbogons": "1",
+    },
+}
+
+
+def php_binary() -> str:
+    found = shutil.which("php")
+    if found:
+        return found
+    if os.environ.get("CI"):
+        pytest.fail("php is not installed, so the scripts sent to OPNsense cannot be tested")
+    pytest.skip("php is not installed")
+
+
+class FirewallShell:
+    """Runs what the tools send to OPNsense with the local php, against stand-ins for its includes.
+
+    The stand-ins in tests/fixtures/opnsense-php keep config.xml as JSON and log each OPNsense
+    function the scripts call. PHP notices go to stderr, which callers can assert is empty.
+    """
+
+    def __init__(self, workdir: Path, interfaces: dict[str, dict[str, str]]) -> None:
+        self._php = php_binary()
+        self._config = workdir / "config.json"
+        self._calls = workdir / "calls.log"
+        self._config.write_text(json.dumps({"interfaces": interfaces}), encoding="utf-8")
+        self._calls.write_text("", encoding="utf-8")
+        self.commands: list[str] = []
+        self.stderr: list[str] = []
+
+    @property
+    def interfaces(self) -> dict[str, dict[str, str]]:
+        data: dict[str, dict[str, dict[str, str]]] = json.loads(self._config.read_text("utf-8"))
+        return data["interfaces"]
+
+    def set_field(self, ident: str, key: str, value: str) -> None:
+        data = json.loads(self._config.read_text(encoding="utf-8"))
+        data["interfaces"][ident][key] = value
+        self._config.write_text(json.dumps(data), encoding="utf-8")
+
+    def calls(self) -> list[list[Any]]:
+        """OPNsense functions called since the last look."""
+        lines = self._calls.read_text(encoding="utf-8").splitlines()
+        self._calls.write_text("", encoding="utf-8")
+        return [json.loads(line) for line in lines]
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        return None
+
+    def run(
+        self, command: str, timeout_s: float | None = None, stdin: str | None = None
+    ) -> CommandResult:
+        self.commands.append(command)
+        argv = shlex.split(command)
+        assert argv[0] == opnsense.PHP, command
+        done = subprocess.run(
+            [
+                self._php,
+                "-n",
+                "-d",
+                f"include_path={FIXTURES / 'opnsense-php'}",
+                "-d",
+                "display_errors=stderr",
+                *argv[1:],
+            ],
+            input=stdin,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+            env={
+                **os.environ,
+                "MSP_TEST_CONFIG": str(self._config),
+                "MSP_TEST_CALLS": str(self._calls),
+            },
+        )
+        self.stderr.append(done.stderr)
+        return CommandResult(command, done.returncode, done.stdout, done.stderr)
+
+
 SPEC: dict[str, Any] = {
     "interfaces": [
         {
             "identifier": "wan",
             "settings": {
-                "type4": "staticv4",
-                "ipaddr": "203.0.113.10/30",
+                "ipaddr": "203.0.113.10",
+                "subnet": 30,
+                "gateway": "WAN_GW",
                 "blockpriv": False,
                 "blockbogons": False,
             },
@@ -165,8 +244,8 @@ SPEC: dict[str, Any] = {
             "settings": {
                 "descr": "SITEB_LAN",
                 "enable": True,
-                "type4": "staticv4",
-                "ipaddr": "10.30.10.1/24",
+                "ipaddr": "10.30.10.1",
+                "subnet": 24,
             },
         },
     ],
@@ -176,7 +255,6 @@ SPEC: dict[str, Any] = {
             "settings": {"interface": "wan", "gateway": "203.0.113.9", "defaultgw": True},
         }
     ],
-    "interface_upstreams": {"wan": "WAN_GW"},
     "wireguard_enabled": True,
     "wireguard_peers": [
         {

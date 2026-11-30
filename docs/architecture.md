@@ -38,9 +38,11 @@ Every row is a check in `tests/network/matrix.yml`.
   `ensure_order` makes the inventory the full description of firewall, NAT, VLANs and routes;
   anything added by hand is removed on the next run and shows up first in the
   `routeros-backup` drift report.
-- **OPNsense over its API.** The applier matches objects by name, updates only differing fields
-  and applies each subsystem before the next phase depends on it, so OPNsense validates
-  every change. The API key is created once over SSH with OPNsense's own user model.
+- **OPNsense over its API where it has one.** The applier matches objects by name, updates only
+  differing fields and applies each subsystem before the next phase depends on it, so
+  OPNsense validates every change. OPNsense 26.7 has no API for interface addresses, so
+  those, and the one-time API key, go over SSH: short PHP scripts in `msptools/php` that use
+  the same functions as the console menu and change only what differs.
 - **Monitoring over the tunnels.** Prometheus reaches clients the way an engineer would, so a
   broken tunnel shows up as `SiteTunnelDown` and failed scrapes, not as silence.
 - **Backups from the replica, pulled to HQ.** The primary carries no backup load, backups

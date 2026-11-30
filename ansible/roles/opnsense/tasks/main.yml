@@ -39,6 +39,31 @@
     content: "{{ lookup('ansible.builtin.template', 'spec.yml.j2') | from_yaml | to_nice_json }}\n"
     mode: "0600"
 
+- name: Assign and address interfaces over SSH (OPNsense 26.7 has no API for addresses)
+  ansible.builtin.command:
+    argv: "{{ opnsense_interfaces_argv + (['--dry-run'] if ansible_check_mode else []) }}"
+  vars:
+    opnsense_interfaces_argv:
+      - "{{ ansible_playbook_python | dirname }}/msptools"
+      - opnsense-interfaces
+      - --inventory
+      - "{{ inventory_file }}"
+      - --known-hosts
+      - "{{ lab_secrets_dir }}/known_hosts"
+      - --accept-new-host-keys
+      - --host
+      - "{{ inventory_hostname }}"
+      - --password-env
+      - OPNSENSE_SSH_PASSWORD
+      - --spec
+      - "{{ opnsense_spec_file }}"
+      - --json
+  environment:
+    OPNSENSE_SSH_PASSWORD: "{{ opnsense_root_password }}"
+  register: opnsense_interfaces_result
+  changed_when: (opnsense_interfaces_result.stdout | from_json).changed
+  check_mode: false
+
 - name: Apply the desired state through the API
   ansible.builtin.command:
     argv: "{{ opnsense_apply_argv + opnsense_apply_tls + (['--dry-run'] if ansible_check_mode else []) }}"
@@ -60,6 +85,8 @@
   changed_when: (opnsense_apply_result.stdout | from_json).changed
   check_mode: false
 
-- name: Show what the applier changed
+- name: Show what changed
   ansible.builtin.debug:
-    msg: "{{ (opnsense_apply_result.stdout | from_json).changes }}"
+    msg: >-
+      {{ (opnsense_interfaces_result.stdout | from_json).changes
+         + (opnsense_apply_result.stdout | from_json).changes }}

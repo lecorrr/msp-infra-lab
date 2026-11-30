@@ -35,7 +35,7 @@ flowchart LR
 | Area | Implementation |
 |---|---|
 | MikroTik | VLAN-filtering bridge, DHCP, NAT, default-deny firewall with exact rule order, WireGuard, SNMP, restricted services; all through `community.routeros.api_modify` |
-| OPNsense | Interfaces, gateway, outbound NAT, WireGuard and rules through the REST API with an idempotent desired-state applier (`msptools opnsense-apply`) |
+| OPNsense | Gateway, outbound NAT, WireGuard and rules through the REST API (`msptools opnsense-apply`); interface addresses over SSH, which 26.7 has no API for (`msptools opnsense-interfaces`); both idempotent |
 | Multi-site | Hub-and-spoke WireGuard; HQ reaches every client, clients cannot reach each other or HQ |
 | Linux | nftables host firewalls, SSH hardening, chrony, node_exporter, systemd units; Debian 13 |
 | Services | HAProxy with health checks in front of two Nginx nodes; PostgreSQL 17 primary and streaming replica |
@@ -65,6 +65,9 @@ The steps of `lab-all` can be run one at a time (`lab-up`, `lab-configure`, `lab
 ```bash
 make check         # ruff, yamllint, shellcheck, mypy --strict, pytest (coverage floor), ansible-lint (production)
 ```
+
+The tests run the PHP scripts that `msptools` sends to OPNsense against stand-ins for its
+includes, so they need `php` (8.1+) on the machine.
 
 | Path | Contents |
 |---|---|

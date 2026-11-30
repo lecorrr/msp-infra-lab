@@ -55,7 +55,7 @@ jobs:
           bash -c "$(curl -fsSL https://get.containerlab.dev)" -- -v "$CONTAINERLAB_VERSION"
 
       - name: Cache downloaded router and firewall images
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             lab/.build/*.bz2
@@ -93,7 +93,7 @@ jobs:
 
       - name: Upload reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: lab-reports
           path: lab/artifacts/

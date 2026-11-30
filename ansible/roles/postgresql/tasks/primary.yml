@@ -3,6 +3,8 @@
   community.postgresql.postgresql_user:
     name: "{{ item.name }}"
     password: "{{ item.password | default(omit) }}"
+    # Lab passwords never change; rotating one means a run with update_password: always.
+    update_password: on_create
     role_attr_flags: "{{ item.flags }}"
   loop:
     - {name: replicator, password: "{{ postgresql_replicator_password }}", flags: "LOGIN,REPLICATION"}

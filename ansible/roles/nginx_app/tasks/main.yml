@@ -1,7 +1,7 @@
 ---
 - name: Install nginx
   ansible.builtin.apt:
-    name: nginx-light
+    name: nginx
     state: present
 
 - name: Site configuration

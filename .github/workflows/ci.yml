@@ -49,7 +49,8 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q qemu-utils unzip bzip2
-          bash -c "$(curl -fsSL https://get.containerlab.dev)" -- -v "v$CONTAINERLAB_VERSION"
+          # get.containerlab.dev prefixes the "v" of the release tag itself.
+          bash -c "$(curl -fsSL https://get.containerlab.dev)" -- -v "$CONTAINERLAB_VERSION"
 
       - name: Cache downloaded router and firewall images
         uses: actions/cache@v4

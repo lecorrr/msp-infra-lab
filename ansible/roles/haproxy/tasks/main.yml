@@ -1,7 +1,7 @@
 ---
-- name: Install haproxy
+- name: Install haproxy, and socat for its runtime API
   ansible.builtin.apt:
-    name: haproxy
+    name: [haproxy, socat]
     state: present
 
 - name: Load balancer configuration

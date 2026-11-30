@@ -99,6 +99,10 @@ jobs:
         timeout-minutes: 10
         run: make lab-restore
 
+      - name: Load balancer drill
+        timeout-minutes: 10
+        run: make lab-lb-drill
+
       - name: Database failover drill
         timeout-minutes: 10
         run: make lab-drill

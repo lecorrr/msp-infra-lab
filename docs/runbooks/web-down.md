@@ -1,6 +1,8 @@
 # Client web application down
 
-Alerts: `WebsiteDown`, `LoadBalancerBackendDown`.
+Alerts: `WebsiteDown`, `LoadBalancerBackendDown`. One server down is practised by
+`make lab-lb-drill`: clients see no errors, because HAProxy retries a refused connection on
+another server, and the alert arrives about two and a half minutes later.
 
 1. From hq-mon: `curl -sv http://10.20.20.10/`. A 503 from HAProxy means no healthy backend.
 2. HAProxy view: `curl -s http://10.20.20.10:8405/stats` from hq-mon, or

@@ -35,15 +35,15 @@ flowchart LR
 | Area | Implementation |
 |---|---|
 | MikroTik | VLAN-filtering bridge, DHCP, NAT, default-deny firewall with exact rule order, WireGuard, SNMP, restricted services; all through `community.routeros.api_modify` |
-| OPNsense | Gateway, outbound NAT, WireGuard and rules through the REST API (`msptools opnsense-apply`); interface addresses over SSH, which 26.7 has no API for (`msptools opnsense-interfaces`); both idempotent |
+| OPNsense | Gateway, outbound NAT, WireGuard, rules and the Unbound resolver through the REST API (`msptools opnsense-apply`); interface addresses over SSH, which 26.7 has no API for (`msptools opnsense-interfaces`); both idempotent |
 | Multi-site | Hub-and-spoke WireGuard; HQ reaches every client, clients cannot reach each other or HQ |
 | DNS | Each site edge resolves its own `.internal` names, generated from the inventory, and forwards the rest upstream: RouterOS `ip dns` plus the DHCP option, OPNsense Unbound over the API; no edge answers the internet |
 | Linux | nftables host firewalls, SSH hardening, chrony, node_exporter, systemd units; Debian 13 |
-| Services | HAProxy with health checks in front of two Nginx nodes; PostgreSQL 17 primary and streaming replica |
-| Monitoring | Prometheus over the tunnels: node, HAProxy, PostgreSQL, SNMP from routers, ICMP and HTTP probes; alert rules linked to runbooks and unit-tested with `promtool`; Grafana dashboard |
-| Backup and DR | Nightly `pg_dump` from the replica to HQ with retention and staleness alerts; a weekly restore test into a throwaway PostgreSQL server, which CI also runs and compares table by table with the source; scripted failover drill that measures RTO and RPO |
+| Services | HAProxy with health checks in front of two Nginx nodes, retrying a refused connection on the other one; PostgreSQL 17 primary and streaming replica |
+| Monitoring | Prometheus over the tunnels: node, HAProxy, PostgreSQL, SNMP from routers, ICMP, HTTP and DNS probes; alert rules linked to runbooks and unit-tested with `promtool`; Grafana dashboard |
+| Backup and DR | Nightly `pg_dump` from the replica to HQ with retention and staleness alerts; a weekly restore test into a throwaway PostgreSQL server, which CI also runs and compares table by table with the source; drills that take away an application server and the database primary, measure what clients and the data lost, and wait for the alert in Alertmanager |
 | Config management | RouterOS exports versioned in git with drift reports (`msptools routeros-backup`) |
-| Verification | 35 allow/deny checks run from inside the network (`tests/network/matrix.yml`); a second Ansible run must change nothing; the live monitoring must show every target up, every alert rule reading real series and nothing firing (`msptools monitoring-check`) |
+| Verification | 35 allow/deny checks run from inside the network (`tests/network/matrix.yml`); a second Ansible run must change nothing; the live monitoring must show every target up, every alert rule reading real series and nothing firing (`msptools monitoring-check`); a fresh backup must restore and match the source; both drills must pass |
 
 ## Running the lab
 
@@ -58,7 +58,7 @@ make lab-down
 ```
 
 The steps of `lab-all` can be run one at a time (`lab-up`, `lab-configure`, `lab-idempotency`,
-`lab-test`, `lab-monitoring`, `lab-backup`, `lab-restore`, `lab-drill`). Reports land in `lab/artifacts/`. Grafana is on
+`lab-test`, `lab-monitoring`, `lab-backup`, `lab-restore`, `lab-lb-drill`, `lab-drill`). Reports land in `lab/artifacts/`. Grafana is on
 `http://172.30.30.12:3000` (user `admin`, password in `lab/.secrets/grafana_admin`).
 
 ## Development

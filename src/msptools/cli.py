@@ -9,11 +9,24 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from msptools import monitoring, opnsense, reachability, restore, routeros_backup, wgkeys
+from msptools import (
+    lbdrill,
+    monitoring,
+    opnsense,
+    reachability,
+    restore,
+    routeros_backup,
+    wgkeys,
+)
 from msptools.drill import Drill, DrillSettings
 from msptools.errors import ConfigError, MspToolsError
-from msptools.inventory import Host, load_inventory
+from msptools.inventory import Host, Inventory, load_inventory
 from msptools.ssh import RunnerFactory, SshTarget, ssh_runner_factory
+
+if TYPE_CHECKING:
+    import httpx
+
+    Subparsers = argparse._SubParsersAction[argparse.ArgumentParser]
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -123,24 +136,61 @@ def _cmd_reachability(args: argparse.Namespace) -> int:
     return EXIT_OK if ok else EXIT_FAILED
 
 
+def _alert_wait(
+    args: argparse.Namespace,
+    inventory: Inventory,
+    http: httpx.Client,
+    alert: tuple[str, dict[str, str]],
+) -> monitoring.AlertWait:
+    address = inventory.host(args.monitoring_host).get_str("ansible_host")
+    name, labels = alert
+    client = monitoring.MonitoringClient(http, address)
+    return monitoring.AlertWait(client, name, labels, timeout_s=args.alert_timeout)
+
+
 def _cmd_dr_drill(args: argparse.Namespace) -> int:
     inventory = load_inventory(args.inventory)
     factory = _factory(args)
     primary_host, replica_host = inventory.host(args.primary), inventory.host(args.replica)
-    settings = DrillSettings(database=args.database, cluster=args.cluster)
     with (
+        monitoring.build_http() as http,
         factory(_linux_target(primary_host, args)) as primary,
         factory(_linux_target(replica_host, args)) as replica,
     ):
+        alert = (
+            _alert_wait(args, inventory, http, ("PostgresDown", {"host": args.primary}))
+            if args.monitoring_host
+            else None
+        )
+        settings = DrillSettings(database=args.database, cluster=args.cluster, alert=alert)
         report = Drill((args.primary, primary), (args.replica, replica), settings).run()
     markdown = report.to_markdown()
     print(markdown)
-    if args.report_dir:
-        args.report_dir.mkdir(parents=True, exist_ok=True)
-        (args.report_dir / "failover-drill.md").write_text(markdown, encoding="utf-8")
-        (args.report_dir / "failover-drill.json").write_text(
-            report.to_json() + "\n", encoding="utf-8"
+    _write_report(args.report_dir, "failover-drill", markdown, report.to_json())
+    return EXIT_OK if report.passed else EXIT_FAILED
+
+
+def _cmd_lb_drill(args: argparse.Namespace) -> int:
+    inventory = load_inventory(args.inventory)
+    factory = _factory(args)
+    names = (args.balancer, args.backend, args.client)
+    balancer, backend, client = (_linux_target(inventory.host(n), args) for n in names)
+    with (
+        monitoring.build_http() as http,
+        factory(balancer) as balancer_runner,
+        factory(backend) as backend_runner,
+        factory(client) as client_runner,
+    ):
+        alert = _alert_wait(args, inventory, http, (lbdrill.ALERT, {"host": args.balancer}))
+        hosts = lbdrill.Hosts(
+            (args.balancer, balancer_runner),
+            (args.backend, backend_runner),
+            (args.client, client_runner),
         )
+        report = lbdrill.LbDrill(hosts, lbdrill.LbDrillSettings(url=args.url), alert).run()
+    markdown = report.to_markdown()
+    print(markdown)
+    _write_report(args.report_dir, "lb-drill", markdown, report.to_json())
     return EXIT_OK if report.passed else EXIT_FAILED
 
 
@@ -200,6 +250,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "dr-drill": _cmd_dr_drill,
     "monitoring-check": _cmd_monitoring_check,
     "restore-check": _cmd_restore_check,
+    "lb-drill": _cmd_lb_drill,
 }
 
 
@@ -215,10 +266,6 @@ def _ssh_options() -> argparse.ArgumentParser:
         help="record unknown host keys (disposable lab only); changed keys are still refused",
     )
     return common
-
-
-if TYPE_CHECKING:
-    Subparsers = argparse._SubParsersAction[argparse.ArgumentParser]
 
 
 def _add_device_commands(sub: Subparsers, ssh: argparse.ArgumentParser) -> None:
@@ -286,13 +333,24 @@ def _add_check_commands(sub: Subparsers, ssh: argparse.ArgumentParser) -> None:
 
 
 def _add_drill_commands(sub: Subparsers, ssh: argparse.ArgumentParser) -> None:
-    drill = sub.add_parser("dr-drill", parents=[ssh], help="PostgreSQL failover drill")
+    alerts = argparse.ArgumentParser(add_help=False)
+    alerts.add_argument("--alert-timeout", type=float, default=300.0, help="seconds to wait")
+    alerts.add_argument("--key", type=Path, required=True, help="SSH private key for the hosts")
+    alerts.add_argument("--report-dir", type=Path)
+
+    drill = sub.add_parser("dr-drill", parents=[ssh, alerts], help="PostgreSQL failover drill")
     drill.add_argument("--primary", required=True)
     drill.add_argument("--replica", required=True)
     drill.add_argument("--database", default="appdb")
     drill.add_argument("--cluster", default="17/main")
-    drill.add_argument("--key", type=Path, required=True)
-    drill.add_argument("--report-dir", type=Path)
+    drill.add_argument("--monitoring-host", help="also wait for PostgresDown on this server")
+
+    lb = sub.add_parser("lb-drill", parents=[ssh, alerts], help="load balancer failover drill")
+    lb.add_argument("--balancer", required=True, help="HAProxy host in the inventory")
+    lb.add_argument("--backend", required=True, help="application server to stop")
+    lb.add_argument("--client", required=True, help="host that keeps requesting the site")
+    lb.add_argument("--url", required=True, help="the site, as clients reach it")
+    lb.add_argument("--monitoring-host", required=True, help="where the alert must arrive")
 
 
 def build_parser() -> argparse.ArgumentParser:

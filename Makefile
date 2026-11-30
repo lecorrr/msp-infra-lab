@@ -10,7 +10,8 @@ INVENTORY := ansible/inventory/lab/hosts.yml
 SSH_OPTS := --known-hosts $(SECRETS)/known_hosts --accept-new-host-keys
 
 .PHONY: install check lint types test ansible-lint lab-images lab-up lab-configure \
-        lab-idempotency lab-test lab-monitoring lab-backup lab-restore lab-drill lab-all lab-down
+        lab-idempotency lab-test lab-monitoring lab-backup lab-restore lab-lb-drill lab-drill \
+        lab-all lab-down
 
 install:
 	uv sync --locked
@@ -69,12 +70,20 @@ lab-restore:
 	uv run msptools restore-check -i $(INVENTORY) $(SSH_OPTS) --key $(SECRETS)/id_ed25519 \
 		--backup-host hq-backup --source sitea-db2 --fresh-backup --report-dir $(ARTIFACTS)
 
+# Stop one application server: clients must see no errors, and the alert must arrive.
+lab-lb-drill:
+	uv run msptools lb-drill -i $(INVENTORY) $(SSH_OPTS) --key $(SECRETS)/id_ed25519 \
+		--balancer sitea-lb --backend sitea-app1 --client sitea-pc --url http://10.20.20.10/ \
+		--monitoring-host hq-mon --report-dir $(ARTIFACTS)
+
+# Lose the database primary for good: promote the replica, and the alert must arrive.
 lab-drill:
 	uv run msptools dr-drill -i $(INVENTORY) $(SSH_OPTS) --key $(SECRETS)/id_ed25519 \
-		--primary sitea-db1 --replica sitea-db2 --report-dir $(ARTIFACTS)
+		--primary sitea-db1 --replica sitea-db2 --monitoring-host hq-mon \
+		--report-dir $(ARTIFACTS)
 
 lab-all: lab-up lab-configure lab-idempotency lab-test lab-monitoring lab-backup \
-        lab-restore lab-drill
+        lab-restore lab-lb-drill lab-drill
 
 lab-down:
 	$(CLAB) destroy --topo $(TOPOLOGY) --cleanup

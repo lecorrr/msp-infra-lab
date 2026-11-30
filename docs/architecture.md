@@ -69,8 +69,12 @@ Every row is a check in `tests/network/matrix.yml`.
   a rule reads a series that does not exist, which is how an alert usually goes silent for
   good. `PostgresDown` watches `pg_up`, because the exporter keeps answering when the
   database behind it stops.
-- **Proof, not intent.** The policy matrix, the idempotency run, the monitoring check and the
-  failover drill run in CI against the real network operating systems.
+- **Failures are rehearsed.** The load balancer drill stops an application server while a
+  client keeps requesting the site: HAProxy retries a refused connection on the other server,
+  so the client must see no errors, and `LoadBalancerBackendDown` must reach Alertmanager.
+  The database drill loses the primary for good and waits for `PostgresDown` the same way.
+- **Proof, not intent.** The policy matrix, the idempotency run, the monitoring check, the
+  restore test and both drills run in CI against the real network operating systems.
 
 ## Lab versus production
 

@@ -5,6 +5,9 @@ global
     group haproxy
     daemon
     maxconn 2000
+    # Runtime API for operators: server state, and taking a server out for maintenance.
+    stats socket /run/haproxy/admin.sock mode 660 level admin
+    stats timeout 30s
 
 defaults
     mode http
@@ -24,6 +27,12 @@ backend apps
     option httpchk GET /healthz
     http-check expect status 200
     default-server inter 2s fall 2 rise 2
+    # Between a server dying and the second failed check, a refused connection is retried on
+    # another server, so clients see no errors. Only refused connections are retried: the
+    # request never reached the server, so retrying it cannot apply it twice.
+    retries 2
+    option redispatch 1
+    retry-on conn-failure
 {% for host in app_backends %}
     server {{ host }} {{ hostvars[host].linux_interfaces[0].address.split('/')[0] }}:80 check
 {% endfor %}

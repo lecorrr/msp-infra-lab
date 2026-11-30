@@ -1,11 +1,19 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
-from fakes import Cluster
+import yaml
+from fakes import Cluster, FakeMonitoringStack
+from helpers import ROOT
 
 from msptools.drill import Drill, DrillError, DrillSettings
+from msptools.monitoring import AlertWait, MonitoringClient
+
+EXPECTED: dict[str, Any] = yaml.safe_load(
+    (ROOT / "tests" / "monitoring" / "expected.yml").read_text(encoding="utf-8")
+)
 
 
 class FakeClock:
@@ -93,3 +101,47 @@ def test_failed_promotion_is_reported() -> None:
 
 def test_settings_derive_unit_name() -> None:
     assert DrillSettings(cluster="16/prod").unit == "postgresql@16-prod"
+
+
+def _with_alert(stack: FakeMonitoringStack, clock: FakeClock, timeout_s: float = 120) -> Drill:
+    alert = AlertWait(
+        MonitoringClient(stack.client(), "172.30.30.12"),
+        "PostgresDown",
+        {"host": "db1"},
+        timeout_s=timeout_s,
+        clock=clock,
+        sleep=clock.sleep,
+    )
+    settings = DrillSettings(replication_timeout_s=5, promotion_timeout_s=5, alert=alert)
+    cluster = Cluster()
+    return Drill(
+        ("db1", cluster.runner("db1")),
+        ("db2", cluster.runner("db2")),
+        settings,
+        clock=clock,
+        sleep=clock.sleep,
+    )
+
+
+def test_the_loss_must_reach_alertmanager() -> None:
+    stack = FakeMonitoringStack(EXPECTED)
+    stack.fire("PostgresDown", {"host": "db1", "severity": "critical"})
+    stack.deliver("PostgresDown", {"host": "db1", "severity": "critical"})
+
+    report = _with_alert(stack, FakeClock()).run()
+
+    assert report.passed
+    assert report.alert == "PostgresDown"
+    assert report.alert_s is not None
+    assert "`PostgresDown` in Alertmanager after:" in report.to_markdown()
+
+
+def test_a_loss_nobody_hears_about_fails_the_drill() -> None:
+    stack = FakeMonitoringStack(EXPECTED)
+
+    report = _with_alert(stack, FakeClock(), timeout_s=30).run()
+
+    assert not report.passed
+    assert report.marker_survived
+    assert "did not reach Alertmanager within 30 s" in report.alert_error
+    assert "`PostgresDown` in Alertmanager: NO" in report.to_markdown()

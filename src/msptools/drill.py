@@ -2,6 +2,8 @@
 
 The drill is destructive on purpose: it stops the primary. Afterwards the old primary stays
 down until it is rebuilt as a replica of the new primary (docs/runbooks/db-failover.md).
+Given the monitoring server, the drill also waits for the alert the loss must raise, so the
+report says how long the MSP took to hear about it.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 
 from msptools.errors import MspToolsError
+from msptools.monitoring import AlertWait, MonitoringError
 from msptools.ssh import Runner
 
 Clock = Callable[[], float]
@@ -32,6 +35,8 @@ class DrillSettings:
     replication_timeout_s: float = 30.0
     promotion_timeout_s: float = 60.0
     poll_interval_s: float = 0.5
+    # the alert the loss must raise, when the monitoring server is part of the drill
+    alert: AlertWait | None = None
 
     @property
     def unit(self) -> str:
@@ -48,11 +53,15 @@ class DrillReport:
     rto_s: float = 0.0
     marker_survived: bool = False
     write_after_failover: bool = False
+    alert: str = ""
+    alert_s: float | None = None
+    alert_error: str = ""
     steps: list[str] = field(default_factory=list)
 
     @property
     def passed(self) -> bool:
-        return self.marker_survived and self.write_after_failover
+        alerted = not self.alert or self.alert_s is not None
+        return self.marker_survived and self.write_after_failover and alerted
 
     def to_json(self) -> str:
         return json.dumps({**asdict(self), "passed": self.passed}, indent=2)
@@ -66,6 +75,7 @@ class DrillReport:
             f"- Recovery time (stop to verified write): {self.rto_s:.2f} s",
             f"- Committed marker survived (RPO 0): {'yes' if self.marker_survived else 'NO'}",
             f"- New primary accepts writes: {'yes' if self.write_after_failover else 'NO'}",
+            *self._alert_lines(),
             f"- Result: **{'PASS' if self.passed else 'FAIL'}**",
             "",
             "## Steps",
@@ -73,6 +83,13 @@ class DrillReport:
             *(f"{i}. {step}" for i, step in enumerate(self.steps, 1)),
         ]
         return "\n".join(lines) + "\n"
+
+    def _alert_lines(self) -> list[str]:
+        if not self.alert:
+            return []
+        if self.alert_s is None:
+            return [f"- `{self.alert}` in Alertmanager: NO ({self.alert_error})"]
+        return [f"- `{self.alert}` in Alertmanager after: {self.alert_s:.0f} s"]
 
 
 def psql(database: str, sql: str) -> str:
@@ -101,6 +118,7 @@ class Drill:
             started_at=datetime.now(tz=UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
             primary=self._primary_name,
             replica=self._replica_name,
+            alert=settings.alert.name if settings.alert else "",
         )
 
     def _sql(self, runner: Runner, host: str, sql: str) -> str:
@@ -197,4 +215,16 @@ class Drill:
         self.report.write_after_failover = True
         self.report.rto_s = self._clock() - failed_at
         self._step(f"Verified marker and a new write on {self._replica_name}")
+        if self._s.alert is not None:
+            self._wait_for_alert(self._s.alert, failed_at)
         return self.report
+
+    def _wait_for_alert(self, alert: AlertWait, failed_at: float) -> None:
+        try:
+            alert.delivered()
+        except MonitoringError as e:
+            self.report.alert_error = str(e)
+            self._step(f"{alert.name} never reached Alertmanager")
+            return
+        self.report.alert_s = self._clock() - failed_at
+        self._step(f"{alert.name} reached Alertmanager {self.report.alert_s:.0f}s after the loss")

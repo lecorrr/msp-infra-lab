@@ -375,3 +375,92 @@ def test_restore_check_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 
     counts = '{"public.orders": 999}|1|999\n'
     assert cli.main(args) == cli.EXIT_FAILED
+
+
+def test_lb_drill_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    expected = yaml.safe_load(EXPECTED.read_text(encoding="utf-8"))
+    stack = FakeMonitoringStack(expected)
+    labels = {"host": "sitea-lb", "proxy": "apps"}
+    stack.fire("LoadBalancerBackendDown", labels)
+    stack.deliver("LoadBalancerBackendDown", labels)
+    monkeypatch.setattr(monitoring, "build_http", stack.client)
+    nginx = {"running": True}
+
+    def backend(command: str) -> CommandResult:
+        nginx["running"] = command.endswith("start nginx")
+        if nginx["running"]:
+            stack.alerts.clear()
+        return ok(command)
+
+    def balancer(command: str) -> CommandResult:
+        status = "UP" if nginx["running"] else "DOWN"
+        return ok(
+            command,
+            "# pxname,svname,status,wredis,lastchg,\n"
+            f"apps,sitea-app1,{status},0,0,\napps,sitea-app2,UP,0,0,\napps,BACKEND,UP,0,0,\n",
+        )
+
+    hosts = {
+        "172.30.30.23": FakeRunner(balancer),
+        "172.30.30.24": FakeRunner(backend),
+        "172.30.30.22": FakeRunner(lambda c: ok(c, "200 sitea-app2\n" * 40)),
+    }
+    _use_runners(monkeypatch, lambda t: hosts[t.address])
+    args = [
+        "lb-drill",
+        *_ssh_args(tmp_path),
+        "--key",
+        str(tmp_path / "k"),
+        "--balancer",
+        "sitea-lb",
+        "--backend",
+        "sitea-app1",
+        "--client",
+        "sitea-pc",
+        "--url",
+        "http://10.20.20.10/",
+        "--monitoring-host",
+        "hq-mon",
+        "--report-dir",
+        str(tmp_path / "out"),
+    ]
+
+    assert cli.main(args) == cli.EXIT_OK
+    report = json.loads((tmp_path / "out" / "lb-drill.json").read_text(encoding="utf-8"))
+    assert report["passed"] is True
+    assert hosts["172.30.30.24"].commands == [
+        "sudo -n systemctl stop nginx",
+        "sudo -n systemctl start nginx",
+    ]
+
+
+def test_dr_drill_waits_for_the_alert_when_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    expected = yaml.safe_load(EXPECTED.read_text(encoding="utf-8"))
+    stack = FakeMonitoringStack(expected)
+    stack.fire("PostgresDown", {"host": "sitea-db1"})
+    stack.deliver("PostgresDown", {"host": "sitea-db1"})
+    monkeypatch.setattr(monitoring, "build_http", stack.client)
+    cluster = Cluster()
+    names = {"172.30.30.26": "db1", "172.30.30.27": "db2"}
+    _use_runners(monkeypatch, lambda t: cluster.runner(names[t.address]))
+    args = [
+        "dr-drill",
+        *_ssh_args(tmp_path),
+        "--key",
+        str(tmp_path / "k"),
+        "--primary",
+        "sitea-db1",
+        "--replica",
+        "sitea-db2",
+        "--monitoring-host",
+        "hq-mon",
+        "--report-dir",
+        str(tmp_path / "out"),
+    ]
+
+    assert cli.main(args) == cli.EXIT_OK
+    report = json.loads((tmp_path / "out" / "failover-drill.json").read_text(encoding="utf-8"))
+    assert report["alert"] == "PostgresDown"
+    assert report["alert_s"] is not None

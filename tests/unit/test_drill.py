@@ -77,6 +77,14 @@ def test_marker_that_never_replicates_times_out_before_anything_is_stopped() -> 
     assert cluster.running["db1"] is True
 
 
+def test_marker_table_not_yet_on_the_replica_is_waited_for() -> None:
+    cluster = Cluster()
+    cluster.replica_lag_reads = 3
+    report = _drill(cluster).run()
+    assert report.passed
+    assert report.replication_delay_s > 0
+
+
 def test_failed_promotion_is_reported() -> None:
     cluster = Cluster(promote_works=False)
     with pytest.raises(DrillError, match="db2: promote failed: server is not in standby mode"):

@@ -223,6 +223,8 @@ class Cluster:
         self.rows: dict[str, list[str]] = {"db1": [], "db2": []}
         self.replicating = replicating
         self.promote_works = promote_works
+        # Reads on the replica that fail as if the marker table had not replicated yet.
+        self.replica_lag_reads = 0
 
     def runner(self, host: str) -> FakeRunner:
         return FakeRunner(lambda command: self._handle(host, command))
@@ -239,6 +241,9 @@ class Cluster:
         if not self.running[host]:
             return fail(command, "connection refused")
         sql = shlex.split(command)[-1]
+        if host == "db2" and "msp_drill" in sql and self.replica_lag_reads > 0:
+            self.replica_lag_reads -= 1
+            return fail(command, 'ERROR:  relation "msp_drill" does not exist')
         return ok(command, self._sql(host, sql) + "\n")
 
     def _sql(self, host: str, sql: str) -> str:

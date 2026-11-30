@@ -109,6 +109,11 @@ class Drill:
             raise DrillError(f"{host}: {sql!r} failed: {result.stderr.strip()}")
         return result.stdout.strip()
 
+    def _sql_or_none(self, runner: Runner, sql: str) -> str | None:
+        """For polling: an error (table not replicated yet, server restarting) means "not yet"."""
+        result = runner.run(psql(self._s.database, sql))
+        return result.stdout.strip() if result.ok else None
+
     def _step(self, text: str) -> None:
         self.report.steps.append(text)
 
@@ -159,7 +164,7 @@ class Drill:
         delay = self._wait_for(
             "the marker on the replica",
             self._s.replication_timeout_s,
-            lambda: self._sql(self._replica, self._replica_name, marker) == "1",
+            lambda: self._sql_or_none(self._replica, marker) == "1",
         )
         self.report.replication_delay_s = delay
         self._step(f"Marker visible on {self._replica_name} after {delay:.2f}s")
@@ -179,9 +184,7 @@ class Drill:
         self._wait_for(
             "the replica to leave recovery",
             self._s.promotion_timeout_s,
-            lambda: (
-                self._sql(self._replica, self._replica_name, "select pg_is_in_recovery()") == "f"
-            ),
+            lambda: self._sql_or_none(self._replica, "select pg_is_in_recovery()") == "f",
         )
         self._step(f"Promoted {self._replica_name}")
 

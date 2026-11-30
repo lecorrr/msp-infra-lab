@@ -1,0 +1,8 @@
+# The routeros tasks get hostname, username and password from the play's module_defaults,
+# which ansible-lint does not see when it checks a role's task files on their own.
+roles/routeros/tasks/base.yml args[module] skip
+roles/routeros/tasks/dhcp.yml args[module] skip
+roles/routeros/tasks/firewall.yml args[module] skip
+roles/routeros/tasks/interfaces.yml args[module] skip
+roles/routeros/tasks/routing.yml args[module] skip
+roles/routeros/tasks/wireguard.yml args[module] skip

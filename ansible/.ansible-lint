@@ -1,5 +1,10 @@
 ---
 profile: production
+# Warnings fail the run too. args checks module options against each module's argument spec;
+# it is outside every profile, so it has to be enabled by name.
+strict: true
+enable_list:
+  - args
 exclude_paths:
   - ../.venv
   - ../lab/.secrets

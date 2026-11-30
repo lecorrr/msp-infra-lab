@@ -1,0 +1,35 @@
+# Managed by Ansible (monitoring). Interface status and 64-bit traffic counters (IF-MIB),
+# labelled with the interface name.
+auths:
+  msp_v2:
+    community: {{ msp_snmp_community }}
+    version: 2
+
+modules:
+  msp_if:
+    walk:
+      - 1.3.6.1.2.1.2.2.1.7       # ifAdminStatus
+      - 1.3.6.1.2.1.2.2.1.8       # ifOperStatus
+      - 1.3.6.1.2.1.31.1.1.1.1    # ifName
+      - 1.3.6.1.2.1.31.1.1.1.6    # ifHCInOctets
+      - 1.3.6.1.2.1.31.1.1.1.10   # ifHCOutOctets
+    metrics:
+{% for metric in [
+     {'name': 'ifAdminStatus', 'oid': '1.3.6.1.2.1.2.2.1.7', 'type': 'gauge', 'help': 'Desired state of the interface: 1 up, 2 down, 3 testing'},
+     {'name': 'ifOperStatus', 'oid': '1.3.6.1.2.1.2.2.1.8', 'type': 'gauge', 'help': 'Operational state of the interface: 1 up, 2 down'},
+     {'name': 'ifHCInOctets', 'oid': '1.3.6.1.2.1.31.1.1.1.6', 'type': 'counter', 'help': 'Octets received on the interface'},
+     {'name': 'ifHCOutOctets', 'oid': '1.3.6.1.2.1.31.1.1.1.10', 'type': 'counter', 'help': 'Octets sent on the interface'},
+   ] %}
+      - name: {{ metric.name }}
+        oid: {{ metric.oid }}
+        type: {{ metric.type }}
+        help: "{{ metric.help }}"
+        indexes:
+          - labelname: ifIndex
+            type: gauge
+        lookups:
+          - labels: [ifIndex]
+            labelname: ifName
+            oid: 1.3.6.1.2.1.31.1.1.1.1
+            type: DisplayString
+{% endfor %}

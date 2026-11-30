@@ -68,7 +68,7 @@ scrape_configs:
   - job_name: snmp
     metrics_path: /snmp
     params:
-      module: [if_mib]
+      module: [msp_if]
       auth: [msp_v2]
     static_configs:
 {% for host in groups['routeros'] %}

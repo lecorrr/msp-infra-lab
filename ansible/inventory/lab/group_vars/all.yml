@@ -10,6 +10,7 @@ msp_monitoring_ip: 10.10.10.10
 msp_backup_ip: 10.10.10.20
 msp_ntp_server: 10.10.10.10
 msp_dns_upstream: [203.0.113.1]
+msp_snmp_community: "{{ lookup('ansible.builtin.password', lab_secrets_dir + '/snmp_community', length=20, chars=['ascii_letters', 'digits']) }}"
 
 msp_wireguard:
   interface: wg-msp

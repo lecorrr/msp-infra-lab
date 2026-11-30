@@ -55,6 +55,12 @@
     mode: "0644"
   notify: Restart blackbox exporter
 
+- name: Directory for the blackbox exporter drop-in
+  ansible.builtin.file:
+    path: /etc/systemd/system/prometheus-blackbox-exporter.service.d
+    state: directory
+    mode: "0755"
+
 - name: Blackbox needs raw sockets for ICMP probes (a drop-in survives package upgrades)
   ansible.builtin.copy:
     dest: /etc/systemd/system/prometheus-blackbox-exporter.service.d/10-icmp.conf
@@ -66,25 +72,24 @@
     - Reload systemd
     - Restart blackbox exporter
 
-- name: SNMP credentials for the routers, kept apart from Debian's module file
-  ansible.builtin.copy:
+# Debian cannot ship upstream's generated snmp.yml for licensing reasons, so the module the
+# routers need (interface status and traffic) is defined here.
+- name: SNMP module and credentials for the routers
+  ansible.builtin.template:
+    src: snmp.yml.j2
     dest: /etc/prometheus/snmp_msp.yml
-    content: |
-      auths:
-        msp_v2:
-          community: {{ routeros_snmp_community }}
-          version: 2
     owner: root
     group: prometheus
     mode: "0640"
+    validate: prometheus-snmp-exporter --dry-run --config.file=%s
   no_log: true
   notify: Restart snmp exporter
 
-- name: Load both SNMP files
+- name: Point the SNMP exporter at that file
   ansible.builtin.copy:
     dest: /etc/default/prometheus-snmp-exporter
     content: |
-      ARGS="--config.file=/etc/prometheus/snmp.yml --config.file=/etc/prometheus/snmp_msp.yml"
+      ARGS="--config.file=/etc/prometheus/snmp_msp.yml"
     mode: "0644"
   notify: Restart snmp exporter
 

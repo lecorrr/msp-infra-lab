@@ -11,4 +11,4 @@ routeros_api_port: 8728
 routeros_mgmt_interface: ether1
 # Source address the containerlab management NAT presents to the router.
 routeros_mgmt_sources: [172.31.255.28/30]
-routeros_snmp_community: "{{ lookup('ansible.builtin.password', lab_secrets_dir + '/snmp_community', length=20, chars=['ascii_letters', 'digits']) }}"
+routeros_snmp_community: "{{ msp_snmp_community }}"

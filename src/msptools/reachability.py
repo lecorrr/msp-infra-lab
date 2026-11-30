@@ -1,8 +1,9 @@
 """Verify network policy by probing from inside the network.
 
-A matrix file lists checks: from which host, what to probe (ICMP, a TCP port or an HTTP URL)
-and whether it must succeed ("allow") or fail ("deny"). Deny checks matter as much as allow
-checks: they are what proves that client sites are isolated from each other.
+A matrix file lists checks: from which host, what to probe (ICMP, a TCP port, an HTTP URL or
+a DNS query) and whether it must succeed ("allow") or fail ("deny"). Deny checks matter as
+much as allow checks: they are what proves that client sites are isolated from each other and
+that no resolver answers the internet.
 """
 
 from __future__ import annotations
@@ -26,6 +27,9 @@ from msptools.ssh import Runner, SshTarget
 
 _HOSTNAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 _URL = re.compile(r"^https?://[A-Za-z0-9.:\[\]-]+(?:/[A-Za-z0-9._~/%-]*)?$")
+# dig's header line and A records, e.g. "www.example.net.\t300\tIN\tA\t203.0.113.1"
+_DNS_STATUS = re.compile(r"->>HEADER<<-.*\bstatus: ([A-Z]+)")
+_DNS_A_RECORD = re.compile(r"^\S+\s+\d+\s+IN\s+A\s+(\S+)\s*$", re.MULTILINE)
 
 
 def _check_destination(value: str) -> str:
@@ -42,11 +46,13 @@ class Check(BaseModel):
 
     name: Annotated[str, Field(min_length=1)]
     source: Annotated[str, Field(min_length=1, alias="from")]
-    probe: Literal["icmp", "tcp", "http"]
+    probe: Literal["icmp", "tcp", "http", "dns"]
     target: str | None = None
     port: Annotated[int, Field(ge=1, le=65535)] | None = None
     url: str | None = None
     contains: str | None = None
+    query: str | None = None
+    answer: str | None = None
     expect: Literal["allow", "deny"]
 
     @model_validator(mode="after")
@@ -64,7 +70,29 @@ class Check(BaseModel):
                 raise ValueError("port is required for tcp checks and only for them")
             if self.url or self.contains:
                 raise ValueError("url and contains are only for http checks")
+        if self.probe == "dns":
+            self._fits_dns()
+        elif self.query or self.answer:
+            raise ValueError("query and answer are only for dns checks")
         return self
+
+    def _fits_dns(self) -> None:
+        """The target is the resolver; an allow check names the address it must answer with."""
+        if not self.query or not _HOSTNAME.match(self.query) or "." not in self.query:
+            raise ValueError("dns checks need a query: a fully qualified name")
+        for field_name in ("target", "answer"):
+            value = getattr(self, field_name)
+            if field_name == "answer" and value is None:
+                continue
+            try:
+                ipaddress.IPv4Address(value)
+            except ValueError:
+                raise ValueError(f"dns {field_name} must be an IPv4 address: {value!r}") from None
+        if self.expect == "allow":
+            if self.answer is None:
+                raise ValueError("allow dns checks need the answer they expect")
+        elif self.answer is not None:
+            raise ValueError("deny dns checks take no answer: the resolver must not reply")
 
 
 class Matrix(BaseModel):
@@ -99,6 +127,13 @@ def probe_command(check: Check, timeout_s: float) -> str:
     if check.probe == "tcp":
         target = f"/dev/tcp/{check.target}/{check.port}"
         return f"timeout {t} bash -c {shlex.quote(f'exec 3<>{target}')}"
+    if check.probe == "dns":
+        # one try, so a dropped query takes timeout_s and not three times as long
+        seconds = max(1, round(timeout_s))
+        return (
+            f"dig +time={seconds} +tries=1 +noall +comments +answer "
+            f"@{shlex.quote(str(check.target))} {shlex.quote(str(check.query))} A"
+        )
     return f"curl -fsS -m {t} {shlex.quote(str(check.url))}"
 
 
@@ -116,7 +151,25 @@ class Outcome:
     detail: str = ""
 
 
+def _evaluate_dns(check: Check, stdout: str) -> Outcome:
+    """A resolver that answers at all, even NXDOMAIN, took the query; REFUSED or silence did not."""
+    status = _DNS_STATUS.search(stdout)
+    if status is None or status.group(1) == "REFUSED":
+        seen = "refused" if status else "no reply"
+        verdict = Verdict.OK if check.expect == "deny" else Verdict.MISMATCH
+        return Outcome(check, "deny", verdict, "" if verdict is Verdict.OK else seen)
+    addresses = _DNS_A_RECORD.findall(stdout)
+    answered = f"answered {status.group(1)} {', '.join(addresses) or 'without an address'}"
+    if check.expect == "deny":
+        return Outcome(check, "allow", Verdict.MISMATCH, answered)
+    if check.answer not in addresses:
+        return Outcome(check, "allow", Verdict.MISMATCH, f"{answered}, not {check.answer}")
+    return Outcome(check, "allow", Verdict.OK)
+
+
 def _evaluate(check: Check, exit_code: int, stdout: str) -> Outcome:
+    if check.probe == "dns":
+        return _evaluate_dns(check, stdout)
     observed: Literal["allow", "deny"] = "allow" if exit_code == 0 else "deny"
     if observed == "allow" and check.contains is not None and check.contains not in stdout:
         return Outcome(check, observed, Verdict.MISMATCH, f"response lacks {check.contains!r}")

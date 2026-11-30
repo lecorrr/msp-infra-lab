@@ -35,6 +35,18 @@ def _check(**values: Any) -> rc.Check:
         ({"probe": "http", "url": "http://10.0.0.1/"}, "url, not target"),
         ({"contains": "x"}, "only for http"),
         ({"expect": "maybe"}, "expect"),
+        ({"query": "app.sitea.internal"}, "only for dns checks"),
+        ({"probe": "dns", "answer": "10.0.0.2"}, "need a query"),
+        ({"probe": "dns", "query": "app", "answer": "10.0.0.2"}, "fully qualified"),
+        ({"probe": "dns", "query": "a.b;id", "answer": "10.0.0.2"}, "fully qualified"),
+        ({"probe": "dns", "query": "a.internal"}, "need the answer they expect"),
+        ({"probe": "dns", "query": "a.internal", "answer": "x"}, "answer must be an IPv4"),
+        ({"probe": "dns", "query": "a.internal", "target": "ns1.isp"}, "target must be an IPv4"),
+        (
+            {"probe": "dns", "query": "a.internal", "answer": "10.0.0.2", "expect": "deny"},
+            "take no answer",
+        ),
+        ({"probe": "dns", "query": "a.internal", "answer": "10.0.0.2", "port": 53}, "port"),
     ],
 )
 def test_invalid_checks(values: dict[str, Any], message: str) -> None:
@@ -48,6 +60,75 @@ def test_commands_are_quoted_and_bounded() -> None:
     assert shlex.split(tcp) == ["timeout", "2.5", "bash", "-c", "exec 3<>/dev/tcp/10.0.0.1/5432"]
     http = rc.probe_command(_check(probe="http", target=None, url="http://10.20.20.10/"), 3)
     assert http == "curl -fsS -m 3 http://10.20.20.10/"
+    dns = rc.probe_command(_dns("allow", answer="10.20.20.10"), 3)
+    assert dns == "dig +time=3 +tries=1 +noall +comments +answer @10.0.0.1 app.sitea.internal A"
+
+
+def _dns(expect: str, answer: str | None = None) -> rc.Check:
+    return _check(probe="dns", query="app.sitea.internal", answer=answer, expect=expect)
+
+
+# What dig prints, recorded against dnsmasq: an answer, a name it does not have, a query it
+# refuses, and no server listening.
+DIG_ANSWER = """;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 14190
+;; flags: qr aa rd ra; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+;; ANSWER SECTION:
+app.sitea.internal.\t0\tIN\tA\t10.20.20.10
+
+"""
+DIG_NXDOMAIN = """;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN, id: 53547
+;; flags: qr rd ra; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 1
+"""
+DIG_REFUSED = """;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: REFUSED, id: 29314
+;; flags: qr rd ra; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 1
+"""
+DIG_SILENCE = """;; communications error to 10.0.0.1#53: timed out
+;; no servers could be reached
+"""
+
+
+OK, MISMATCH = rc.Verdict.OK, rc.Verdict.MISMATCH
+
+
+@pytest.mark.parametrize(
+    ("check", "exit_code", "stdout", "expected"),
+    [
+        (_dns("allow", "10.20.20.10"), 0, DIG_ANSWER, ("allow", OK, "")),
+        (
+            _dns("allow", "10.20.20.99"),
+            0,
+            DIG_ANSWER,
+            ("allow", MISMATCH, "answered NOERROR 10.20.20.10, not 10.20.20.99"),
+        ),
+        (
+            _dns("allow", "10.20.20.10"),
+            0,
+            DIG_NXDOMAIN,
+            ("allow", MISMATCH, "answered NXDOMAIN without an address, not 10.20.20.10"),
+        ),
+        (_dns("allow", "10.20.20.10"), 9, DIG_SILENCE, ("deny", MISMATCH, "no reply")),
+        (_dns("deny"), 9, DIG_SILENCE, ("deny", OK, "")),
+        (_dns("deny"), 0, DIG_REFUSED, ("deny", OK, "")),
+        # an open resolver answers the internet even when it has no such name
+        (
+            _dns("deny"),
+            0,
+            DIG_NXDOMAIN,
+            ("allow", MISMATCH, "answered NXDOMAIN without an address"),
+        ),
+    ],
+)
+def test_dns_outcomes(
+    check: rc.Check, exit_code: int, stdout: str, expected: tuple[str, rc.Verdict, str]
+) -> None:
+    outcome = rc._evaluate(check, exit_code, stdout)
+    assert (outcome.observed, outcome.verdict, outcome.detail) == expected
 
 
 class Network:

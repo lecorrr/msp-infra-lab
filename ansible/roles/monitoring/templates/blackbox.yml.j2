@@ -1,0 +1,26 @@
+# Managed by Ansible (monitoring)
+modules:
+  icmp:
+    prober: icmp
+    timeout: 3s
+    icmp:
+      preferred_ip_protocol: ip4
+  http_app:
+    prober: http
+    timeout: 5s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200]
+      fail_if_body_not_matches_regexp: ["client app"]
+  # A public name resolved through a site's resolver: proves the resolver answers the MSP and
+  # still reaches its upstream.
+  dns_public:
+    prober: dns
+    timeout: 5s
+    dns:
+      query_name: {{ msp_dns_public_name.name }}
+      query_type: A
+      preferred_ip_protocol: ip4
+      valid_rcodes: [NOERROR]
+      validate_answer_rrs:
+        fail_if_none_matches_regexp: ['{{ msp_dns_public_name.address | regex_escape }}$']

@@ -11,7 +11,10 @@ msp_hq_networks: [10.10.0.0/16]
 msp_monitoring_ip: 10.10.10.10
 msp_backup_ip: 10.10.10.20
 msp_ntp_server: 10.10.10.10
+# The stand-in internet's resolver; site edges forward to it. It answers for one public name,
+# so the sites can show that forwarding works.
 msp_dns_upstream: [203.0.113.1]
+msp_dns_public_name: {name: www.example.net, address: 203.0.113.1}
 msp_snmp_community: "{{ lookup('ansible.builtin.password', lab_secrets_dir + '/snmp_community', length=20, chars=['ascii_letters', 'digits']) }}"
 
 msp_wireguard:
@@ -26,10 +29,13 @@ msp_wireguard:
     sitea-rtr: {address: 10.255.0.2, networks: [10.20.0.0/16]}
     siteb-fw: {address: 10.255.0.3, networks: [10.30.0.0/16]}
 
+# Each site's edge is the resolver for that site. Every Linux host named <site>-<name> with a
+# fixed address is <name>.<domain> there, plus the aliases. ".internal" is reserved for private
+# networks, so these names can never collide with real ones.
 msp_sites:
-  hq: {networks: [10.10.0.0/16], edge: hq-rtr}
-  sitea: {networks: [10.20.0.0/16], edge: sitea-rtr}
-  siteb: {networks: [10.30.0.0/16], edge: siteb-fw}
+  hq: {networks: [10.10.0.0/16], edge: hq-rtr, domain: hq.internal}
+  sitea: {networks: [10.20.0.0/16], edge: sitea-rtr, domain: sitea.internal, aliases: {app: lb}}
+  siteb: {networks: [10.30.0.0/16], edge: siteb-fw, domain: siteb.internal}
 # Everything the lab addresses: the sites, the tunnel subnet and the stand-in internet.
 msp_lab_prefixes: >-
   {{ (msp_sites.values() | map(attribute='networks') | flatten)

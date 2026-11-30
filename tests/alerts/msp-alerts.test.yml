@@ -46,6 +46,25 @@ tests:
               summary: node on hq-backup is not reachable
               runbook: docs/runbooks/site-unreachable.md
 
+  - name: a site resolver that stops resolving
+    interval: 15s
+    input_series:
+      - series: 'probe_success{job="dns", instance="10.20.10.1", host="sitea-rtr", site="sitea"}'
+        values: '1 0x20'
+      - series: 'probe_success{job="dns", instance="10.30.10.1", host="siteb-fw", site="siteb"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: DnsResolverDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: DnsResolverDown
+        exp_alerts:
+          - exp_labels: {severity: warning, job: dns, instance: 10.20.10.1, host: sitea-rtr, site: sitea}
+            exp_annotations:
+              summary: The resolver on sitea-rtr does not resolve names
+              runbook: docs/runbooks/dns-failing.md
+
   - name: the client application failing its HTTP check
     interval: 15s
     input_series:

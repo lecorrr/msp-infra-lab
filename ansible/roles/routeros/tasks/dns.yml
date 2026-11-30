@@ -1,0 +1,16 @@
+---
+# The router answers its own site and forwards everything else upstream. The input chain lets
+# only the site's VLANs and the MSP ask; the policy matrix checks the internet cannot.
+- name: Resolver for the site
+  community.routeros.api_modify:
+    path: ip dns
+    data:
+      - servers: "{{ msp_dns_upstream | join(',') }}"
+        allow-remote-requests: true
+
+- name: Names of the site's hosts and services
+  community.routeros.api_modify:
+    path: ip dns static
+    handle_absent_entries: remove
+    handle_entries_content: remove_as_much_as_possible
+    data: "{{ query('ansible.builtin.template', 'dns_static.yml.j2') | first | from_yaml or [] }}"

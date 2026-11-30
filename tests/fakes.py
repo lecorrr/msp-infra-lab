@@ -9,6 +9,7 @@ import re
 import shlex
 import subprocess
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
@@ -23,6 +24,7 @@ OPTION_FIELDS = {
     "action": ["pass", "block", "reject"],
     "direction": ["in", "out"],
     "ipprotocol": ["inet", "inet6", "inet46"],
+    "rr": ["A", "AAAA", "MX", "TXT"],
 }
 
 
@@ -60,6 +62,8 @@ class FakeOpnsense:
             "client": {},
             "server": {},
             "rule": {},
+            "forward": {},
+            "host": {},
         }
         self.tables["rule"]["u-legacy"] = {
             "description": "Allow LAN to any",
@@ -67,10 +71,14 @@ class FakeOpnsense:
             "action": "pass",
         }
         self.general = {"enabled": "0"}
+        # Unbound is on in a fresh install
+        self.unbound_general = {"enabled": "1", "port": "53"}
         self.applied: list[str] = []
         # every write and reconfigure in order, e.g. "add route", "routes/routes/reconfigure"
         self.events: list[str] = []
         self.failing_service: str | None = None
+        # path -> reply, for answers OPNsense should not give
+        self.overrides: dict[str, Any] = {}
         self.read_timeouts: dict[str, float | None] = {}
         self.writes = 0
 
@@ -87,12 +95,15 @@ class FakeOpnsense:
         return httpx.Response(200, json=reply)
 
     def _route(self, method: str, path: str, body: dict[str, Any]) -> Any:
+        if path in self.overrides:
+            return self.overrides[path]
         # each controller answers in its own shape, as OPNsense 26.7 does
         services = {
             "routes/routes/reconfigure": {"status": "ok"},
             "routing/settings/reconfigure": {"status": "ok"},
             "wireguard/service/reconfigure": {"result": "ok"},
             "firewall/filter/apply": {"status": "OK\n"},
+            "unbound/service/reconfigure": {"status": "ok"},
         }
         if path in services:
             self.applied.append(path)
@@ -100,26 +111,41 @@ class FakeOpnsense:
             if path == self.failing_service:
                 return {"status": "error reloading routes (exit 1)"}
             return services[path]
-        if path == "interfaces/assignment/search_item":
-            return {"rows": [{"uuid": k, **v} for k, v in self.interfaces.items()]}
-        if path == "wireguard/general/get":
-            return {"general": dict(self.general)}
-        if path == "wireguard/general/set":
-            self.general.update(body["general"])
-            self.writes += 1
-            return {"result": "saved"}
+        settings: dict[str, Callable[[], Any]] = {
+            "interfaces/assignment/search_item": lambda: {
+                "rows": [{"uuid": k, **v} for k, v in self.interfaces.items()]
+            },
+            "wireguard/general/get": lambda: {"general": dict(self.general)},
+            "wireguard/general/set": lambda: self._save(self.general, body["general"], "wireguard"),
+            "unbound/settings/get": lambda: {
+                "unbound": {"general": dict(self.unbound_general), "hosts": {"host": {}}}
+            },
+            "unbound/settings/set": lambda: self._save(
+                self.unbound_general, body["unbound"]["general"], "unbound"
+            ),
+        }
+        if path in settings:
+            return settings[path]()
         return self._crud(path, body)
 
+    def _save(self, store: dict[str, str], values: dict[str, str], name: str) -> Any:
+        store.update(values)
+        self.writes += 1
+        self.events.append(f"set {name}")
+        return {"result": "saved"}
+
     def _crud(self, path: str, body: dict[str, Any]) -> Any:  # noqa: PLR0911
-        # prefix -> (table, wrapper, action stem); the routes API spells its actions searchroute
-        tables = {
-            "routes/routes/": ("route", "route", "route"),
-            "routing/settings/": ("gateway", "gateway_item", "_gateway"),
-            "wireguard/client/": ("client", "client", "_client"),
-            "wireguard/server/": ("server", "server", "_server"),
-            "firewall/filter/": ("rule", "rule", "_rule"),
-        }
-        for prefix, (table, wrapper, stem) in tables.items():
+        # (prefix, table, wrapper, action stem); the routes API spells its actions searchroute
+        tables = [
+            ("routes/routes/", "route", "route", "route"),
+            ("routing/settings/", "gateway", "gateway_item", "_gateway"),
+            ("wireguard/client/", "client", "client", "_client"),
+            ("wireguard/server/", "server", "server", "_server"),
+            ("firewall/filter/", "rule", "rule", "_rule"),
+            ("unbound/settings/", "forward", "dot", "_forward"),
+            ("unbound/settings/", "host", "host", "_host_override"),
+        ]
+        for prefix, table, wrapper, stem in tables:
             if not path.startswith(prefix):
                 continue
             action = path.removeprefix(prefix)
@@ -291,6 +317,21 @@ SPEC: dict[str, Any] = {
             "name": "wg-msp",
             "settings": {"privkey": "SBKEY=", "tunneladdress": "10.255.0.3/24"},
             "peers": ["hq"],
+        }
+    ],
+    "dns_resolver_enabled": True,
+    "dns_forwarders": [
+        {"description": "msp: upstream resolver", "settings": {"server": "203.0.113.1", "port": 53}}
+    ],
+    "dns_hosts": [
+        {
+            "description": "msp: siteb-pc",
+            "settings": {
+                "hostname": "pc",
+                "domain": "siteb.internal",
+                "rr": "A",
+                "server": "10.30.10.50",
+            },
         }
     ],
     "rules": [

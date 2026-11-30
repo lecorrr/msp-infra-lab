@@ -35,3 +35,28 @@ checks:
   - {name: internet cannot reach the RouterOS API, from: isp, probe: tcp, target: 203.0.113.2, port: 8728, expect: deny}
   - {name: internet cannot reach the OPNsense web GUI, from: isp, probe: tcp, target: 203.0.113.10, port: 443, expect: deny}
   - {name: internet cannot reach private networks, from: isp, probe: icmp, target: 10.20.20.10, expect: deny}
+
+  # DNS: each edge resolves its own site and forwards the rest upstream; none answers the
+  # internet, which would make it an open resolver
+  - {name: site A users resolve the application by name, from: sitea-pc, probe: dns,
+     target: 10.20.10.1, query: app.sitea.internal, answer: 10.20.20.10, expect: allow}
+  - {name: site A users resolve internet names through the router, from: sitea-pc, probe: dns,
+     target: 10.20.10.1, query: www.example.net, answer: 203.0.113.1, expect: allow}
+  - {name: site B users resolve local names through the firewall, from: siteb-pc, probe: dns,
+     target: 10.30.10.1, query: pc.siteb.internal, answer: 10.30.10.50, expect: allow}
+  - {name: site B users resolve internet names through the firewall, from: siteb-pc, probe: dns,
+     target: 10.30.10.1, query: www.example.net, answer: 203.0.113.1, expect: allow}
+  - {name: site B cannot use the site A resolver, from: siteb-pc, probe: dns,
+     target: 10.20.10.1, query: app.sitea.internal, expect: deny}
+  - {name: MSP resolves HQ names through the HQ router, from: hq-mon, probe: dns,
+     target: 10.10.10.1, query: backup.hq.internal, answer: 10.10.10.20, expect: allow}
+  - {name: MSP resolves client A names over the tunnel, from: hq-mon, probe: dns,
+     target: 10.20.20.1, query: db2.sitea.internal, answer: 10.20.20.32, expect: allow}
+  - {name: the internet's resolver answers, from: isp, probe: dns,
+     target: 203.0.113.1, query: www.example.net, answer: 203.0.113.1, expect: allow}
+  - {name: internet cannot use the HQ router as a resolver, from: isp, probe: dns,
+     target: 203.0.113.2, query: www.example.net, expect: deny}
+  - {name: internet cannot use the site A router as a resolver, from: isp, probe: dns,
+     target: 203.0.113.6, query: www.example.net, expect: deny}
+  - {name: internet cannot use the site B firewall as a resolver, from: isp, probe: dns,
+     target: 203.0.113.10, query: www.example.net, expect: deny}

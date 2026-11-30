@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  author: lecor
+  description: Public DNS of the lab's stand-in internet, the upstream of the site resolvers
+  license: MIT
+  min_ansible_version: "2.18"
+  platforms:
+    - name: Debian
+      versions: [trixie]
+dependencies: []

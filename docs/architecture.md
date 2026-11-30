@@ -14,6 +14,11 @@ The plan lives in `ansible/inventory/lab/group_vars/all.yml` and the host_vars n
 | ISP | 203.0.113.0/24 | isp | /30 per site: hq .2, sitea .6, siteb .10 |
 | Management | 172.30.30.0/24 | containerlab | out-of-band; Ansible and msptools only |
 
+Each site edge is that site's resolver for `<site>.internal` (`hq`, `sitea`, `siteb`): every
+Linux host `<site>-<name>` with a fixed address is `<name>.<site>.internal`, plus aliases such
+as `app.sitea.internal` for the load balancer. Everything else is forwarded to the ISP's
+resolver. `.internal` is reserved for private use, so these names cannot clash with real ones.
+
 ## Traffic policy
 
 Every row is a check in `tests/network/matrix.yml`.
@@ -29,6 +34,10 @@ Every row is a check in `tests/network/matrix.yml`.
 | MSP monitoring | Client databases | denied | nftables on the database hosts |
 | MSP backup server | Client A replica, 5432 | allowed | nftables and pg_hba |
 | Internet | Router and firewall management | denied | input chains, OPNsense WAN default |
+| Site clients | Their edge's resolver, port 53 | allowed | input rule for the LAN list, OPNsense LAN rule |
+| Client B | Client A's resolver | denied | hub isolation |
+| MSP HQ | Every site's resolver | allowed | MSP operations rule, OPNsense rule for HQ |
+| Internet | Any edge's resolver | denied | input chains, OPNsense WAN default |
 
 ## Design decisions
 
@@ -43,6 +52,10 @@ Every row is a check in `tests/network/matrix.yml`.
   OPNsense validates every change. OPNsense 26.7 has no API for interface addresses, so
   those, and the one-time API key, go over SSH: short PHP scripts in `msptools/php` that use
   the same functions as the console menu and change only what differs.
+- **DNS at the edge.** Each site resolves its own names even when the tunnel is down, and the
+  records come from the inventory, so a new server is in DNS on the next run. The resolvers
+  answer only their LAN and the MSP: an edge that answers the internet becomes an open
+  resolver for reflection attacks, so the matrix asks every edge from the internet side.
 - **Monitoring over the tunnels.** Prometheus reaches clients the way an engineer would, so a
   broken tunnel shows up as `SiteTunnelDown` and failed scrapes, not as silence.
 - **Backups from the replica, pulled to HQ.** The primary carries no backup load, backups
@@ -66,3 +79,5 @@ Every row is a check in `tests/network/matrix.yml`.
 | `accept-new` host keys in a disposable known_hosts | Pinned host keys from provisioning |
 | Chrony with `-x` (containers share the host clock) | Chrony steers the clock |
 | Generated secrets in `lab/.secrets/` | Vault or a secrets manager |
+| The ISP's dnsmasq stands in for public DNS and knows one name | The ISP's or a public resolver |
+| Servers resolve through Docker's DNS on the management network, so packages install | Servers use their site's edge resolver |

@@ -1,15 +1,16 @@
 """Desired-state configuration of OPNsense.
 
-The spec lists interfaces, gateways, WireGuard instances and peers, and firewall rules. Each
-object is matched by a stable key (interface identifier or device, gateway and WireGuard name,
-rule description), created when missing and updated only in the fields the spec sets.
+The spec lists interfaces, gateways, WireGuard instances and peers, firewall rules and the
+Unbound resolver's forwarders and host overrides. Each object is matched by a stable key
+(interface identifier or device, gateway and WireGuard name, or the description), created when
+missing and updated only in the fields the spec sets.
 
 Interfaces go over SSH: OPNsense 26.7 has no API for interface addresses, so a PHP script
 edits config.xml and applies it with the functions the console menu uses. Everything else
 goes through the REST API, where each affected subsystem is reconfigured once per phase.
-Rules whose description starts with the managed prefix and that are no longer in the spec are
-deleted; other rules are left alone. OPNsense validates every API change itself and its
-messages are passed through unchanged.
+Routes, rules and DNS entries whose description starts with the managed prefix and that are no
+longer in the spec are deleted; others are left alone. OPNsense validates every API change
+itself and its messages are passed through unchanged.
 """
 
 from __future__ import annotations
@@ -87,7 +88,7 @@ class WireguardServerSpec(NamedSpec):
 
 
 class DescribedSpec(_Spec):
-    """A static route or rule. These have no name, so the description identifies them."""
+    """A static route, rule or DNS entry. These have no name, so the description identifies them."""
 
     description: Annotated[str, Field(min_length=1)]
     settings: dict[str, Scalar] = Field(default_factory=dict)
@@ -108,10 +109,19 @@ class FirewallSpec(_Spec):
     wireguard_peers: list[NamedSpec] = Field(default_factory=list)
     wireguard_servers: list[WireguardServerSpec] = Field(default_factory=list)
     rules: list[DescribedSpec] = Field(default_factory=list)
+    dns_resolver_enabled: bool | None = None
+    dns_forwarders: list[DescribedSpec] = Field(default_factory=list)
+    dns_hosts: list[DescribedSpec] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
-        for kind, items in (("route", self.routes), ("rule", self.rules)):
+        described = (
+            ("route", self.routes),
+            ("rule", self.rules),
+            ("dns forwarder", self.dns_forwarders),
+            ("dns host", self.dns_hosts),
+        )
+        for kind, items in described:
             descriptions = [i.description for i in items]
             duplicates = sorted({d for d in descriptions if descriptions.count(d) > 1})
             if duplicates:
@@ -294,11 +304,34 @@ WG_SERVER = _Kind(
     "name",
     "wireguard/service/reconfigure",
 )
+DNS_FORWARDER = _Kind(
+    "dns forwarder",
+    "unbound/settings/search_forward",
+    "unbound/settings/get_forward",
+    "unbound/settings/add_forward",
+    "unbound/settings/set_forward",
+    "dot",
+    "description",
+    "unbound/service/reconfigure",
+    "unbound/settings/del_forward",
+)
+DNS_HOST = _Kind(
+    "dns host",
+    "unbound/settings/search_host_override",
+    "unbound/settings/get_host_override",
+    "unbound/settings/add_host_override",
+    "unbound/settings/set_host_override",
+    "host",
+    "description",
+    "unbound/service/reconfigure",
+    "unbound/settings/del_host_override",
+)
 _SERVICE_ORDER = [
     "routes/routes/reconfigure",
     "routing/settings/reconfigure",
     "wireguard/service/reconfigure",
     "firewall/filter/apply",
+    "unbound/service/reconfigure",
 ]
 
 RULE = _Kind(
@@ -326,8 +359,9 @@ class Applier:
         Interfaces are configured beforehand by configure_interfaces; here the assignments are
         only read, to resolve '@device' in rules. Static routes come before gateways: a new
         default gateway must not take away the route our own API connection returns by.
-        Rules come last because they reference interfaces, and the "wireguard" interface
-        group exists only after the WireGuard service has been reconfigured once.
+        Rules come after WireGuard because they reference interfaces, and the "wireguard"
+        interface group exists only after the WireGuard service has been reconfigured once.
+        The resolver depends on nothing else and goes last.
         """
         devices = _devices(self._api.rows("interfaces/assignment/search_item"))
         self._ensure_described(ROUTE, spec.routes, devices)
@@ -351,6 +385,11 @@ class Applier:
             self._ensure(WG_SERVER, server.name, values)
         self._flush()
         self._ensure_described(RULE, spec.rules, devices)
+        self._flush()
+        if spec.dns_resolver_enabled is not None:
+            self._ensure_resolver_enabled(spec.dns_resolver_enabled)
+        self._ensure_described(DNS_FORWARDER, spec.dns_forwarders, devices)
+        self._ensure_described(DNS_HOST, spec.dns_hosts, devices)
         self._flush()
         return self._plan.changes
 
@@ -392,6 +431,24 @@ class Applier:
             )
             if not self._dry_run:
                 self._api.save("wireguard/general/set", "general", want)
+
+    def _ensure_resolver_enabled(self, enabled: bool) -> None:
+        reply = self._api.call("GET", "unbound/settings/get")
+        general = reply.get("unbound", {}).get("general") if isinstance(reply, dict) else None
+        if not isinstance(general, dict):
+            raise ApiError(f"GET /api/unbound/settings/get: no general settings in {reply!r:.200}")
+        want = {"enabled": _as_api_value(enabled)}
+        if differences(flatten(general), want):
+            self._record(
+                Change("dns resolver", "unbound", "enable" if enabled else "disable"),
+                DNS_HOST.service,
+            )
+            if not self._dry_run:
+                saved = self._api.call(
+                    "POST", "unbound/settings/set", {"unbound": {"general": want}}
+                )
+                if not isinstance(saved, dict) or saved.get("result") != "saved":
+                    raise ApiError(f"POST /api/unbound/settings/set was refused: {saved!r:.300}")
 
     def _ensure_described(
         self, kind: _Kind, items: Sequence[DescribedSpec], devices: Mapping[str, str]

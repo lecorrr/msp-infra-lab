@@ -1,0 +1,4 @@
+---
+# Answer on the host's own public addresses only, never on the management network.
+dns_upstream_listen: "{{ linux_interfaces | map(attribute='address') | map('regex_replace', '/.*$', '') | list }}"
+dns_upstream_records: ["{{ msp_dns_public_name }}"]

@@ -1,8 +1,11 @@
+{% set site = msp_sites | dict2items | selectattr('value.edge', 'equalto', inventory_hostname) | first %}
 {% for vlan in routeros_vlans if vlan.dhcp is defined %}
 {% set gateway = vlan.address.split('/')[0] %}
 {% set prefix = vlan.address.split('/')[1] %}
 {% set octets = gateway.split('.') %}
 - address: {{ octets[0] }}.{{ octets[1] }}.{{ octets[2] }}.0/{{ prefix }}
   gateway: {{ gateway }}
+  dns-server: {{ gateway }}
+  domain: {{ site.value.domain }}
   comment: "msp: {{ vlan.name }}"
 {% endfor %}

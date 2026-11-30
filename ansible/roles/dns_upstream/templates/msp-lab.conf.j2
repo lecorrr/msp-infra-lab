@@ -1,0 +1,11 @@
+# Managed by Ansible (dns_upstream). The stand-in internet's resolver: it knows the lab's
+# public names and refuses everything else, since the lab has no real internet behind it.
+no-resolv
+no-hosts
+bind-interfaces
+{% for address in dns_upstream_listen %}
+listen-address={{ address }}
+{% endfor %}
+{% for record in dns_upstream_records %}
+host-record={{ record.name }},{{ record.address }}
+{% endfor %}

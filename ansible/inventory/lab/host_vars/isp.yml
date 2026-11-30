@@ -7,3 +7,6 @@ linux_interfaces:
   - {name: eth1, address: 203.0.113.1/30}
   - {name: eth2, address: 203.0.113.5/30}
   - {name: eth3, address: 203.0.113.9/30}
+linux_firewall_allow:
+  - {port: 53, proto: udp, sources: ["{{ msp_lab_internet }}"], comment: dns for the sites}
+  - {port: 53, proto: tcp, sources: ["{{ msp_lab_internet }}"], comment: dns over tcp for the sites}

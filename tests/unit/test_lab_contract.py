@@ -148,3 +148,44 @@ def test_matrix_sources_are_linux_hosts(inventory: Inventory) -> None:
 def test_secrets_never_tracked() -> None:
     ignore = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert "lab/.secrets/" in ignore
+
+
+def _matrix() -> dict[str, Any]:
+    data: dict[str, Any] = yaml.safe_load(
+        (ROOT / "tests/network/matrix.yml").read_text(encoding="utf-8")
+    )
+    return data
+
+
+def test_site_names_in_the_matrix_resolve_to_inventory_addresses(
+    all_vars: dict[str, Any], inventory: Inventory
+) -> None:
+    # The edges derive their records from the inventory; the matrix must expect the same.
+    domains = {site["domain"]: (key, site) for key, site in all_vars["msp_sites"].items()}
+    public = all_vars["msp_dns_public_name"]
+    checked = 0
+    for check in _matrix()["checks"]:
+        if check["probe"] != "dns" or check["expect"] != "allow":
+            continue
+        name, _, domain = check["query"].partition(".")
+        if check["query"] == public["name"]:
+            assert check["answer"] == public["address"], check["name"]
+            continue
+        key, site = domains[domain]
+        host = f"{key}-{site.get('aliases', {}).get(name, name)}"
+        address = inventory.host(host).vars["linux_interfaces"][0]["address"].split("/")[0]
+        assert check["answer"] == address, check["name"]
+        checked += 1
+    assert checked >= len(domains)
+
+
+def test_sites_use_the_private_internal_domain(all_vars: dict[str, Any]) -> None:
+    for key, site in all_vars["msp_sites"].items():
+        assert site["domain"] == f"{key}.internal"
+
+
+def test_readme_counts_the_policy_checks() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    counted = re.search(r"(\d+) allow/deny checks", readme)
+    assert counted
+    assert int(counted.group(1)) == len(_matrix()["checks"])

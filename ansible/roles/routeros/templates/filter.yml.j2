@@ -16,6 +16,8 @@
 {% if has_dhcp %}
 - {chain: input, action: accept, protocol: udp, dst-port: "67", in-interface-list: LAN, comment: "msp: input dhcp"}
 {% endif %}
+- {chain: input, action: accept, protocol: udp, dst-port: "53", in-interface-list: LAN, comment: "msp: input dns"}
+- {chain: input, action: accept, protocol: tcp, dst-port: "53", in-interface-list: LAN, comment: "msp: input dns over tcp"}
 - {chain: input, action: drop, log: true, log-prefix: "in-drop", comment: "msp: input drop rest"}
 - {chain: forward, action: accept, connection-state: "established,related,untracked", comment: "msp: forward established"}
 - {chain: forward, action: drop, connection-state: invalid, comment: "msp: forward invalid"}

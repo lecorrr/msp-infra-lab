@@ -1,0 +1,11 @@
+{#
+  The site's names: every Linux host <site>-<name> with a fixed address, then the aliases.
+  The OPNsense spec template lists the same names for its site.
+#}
+{% set site = msp_sites | dict2items | selectattr('value.edge', 'equalto', inventory_hostname) | first %}
+{% for host in groups['linux'] | sort if host.startswith(site.key ~ '-') and not (hostvars[host].linux_interfaces[0].dhcp | default(false)) %}
+- {name: "{{ host.split('-', 1)[1] }}.{{ site.value.domain }}", address: "{{ hostvars[host].linux_interfaces[0].address.split('/')[0] }}", comment: "msp: {{ host }}"}
+{% endfor %}
+{% for alias, target in (site.value.aliases | default({})).items() %}
+- {name: "{{ alias }}.{{ site.value.domain }}", address: "{{ hostvars[site.key ~ '-' ~ target].linux_interfaces[0].address.split('/')[0] }}", comment: "msp: {{ alias }}, alias of {{ target }}"}
+{% endfor %}

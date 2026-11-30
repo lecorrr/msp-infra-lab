@@ -39,11 +39,21 @@ def test_first_apply_builds_everything_reconfiguring_each_phase(fake: FakeOpnsen
     server = next(iter(fake.tables["server"].values()))
     assert server["peers"] == next(iter(fake.tables["client"]))
     assert fake.general == {"enabled": "1"}
+    assert "create dns forwarder msp: upstream resolver" in changes
+    host = next(iter(fake.tables["host"].values()))
+    assert (host["hostname"], host["domain"], host["server"]) == (
+        "pc",
+        "siteb.internal",
+        "10.30.10.50",
+    )
+    # Unbound is on in a fresh install, so only the entries change
+    assert not any("dns resolver" in c for c in changes)
     assert fake.applied == [
         "routes/routes/reconfigure",
         "routing/settings/reconfigure",
         "wireguard/service/reconfigure",
         "firewall/filter/apply",
+        "unbound/service/reconfigure",
     ]
 
 
@@ -111,6 +121,45 @@ def test_stale_managed_rules_are_removed_unmanaged_kept(fake: FakeOpnsense) -> N
     assert _apply(fake, spec) == ["delete rule msp: HQ to LAN"]
     descriptions = {r["description"] for r in fake.tables["rule"].values()}
     assert descriptions == {"msp: LAN out", "Allow LAN to any"}
+
+
+def test_a_disabled_resolver_is_enabled_before_it_is_reconfigured(fake: FakeOpnsense) -> None:
+    fake.unbound_general["enabled"] = "0"
+
+    assert "enable dns resolver unbound" in _apply(fake)
+    assert fake.unbound_general["enabled"] == "1"
+    assert fake.events.index("set unbound") < fake.events.index("unbound/service/reconfigure")
+
+
+def test_stale_managed_dns_entries_are_removed_unmanaged_kept(fake: FakeOpnsense) -> None:
+    fake.tables["host"]["u-own"] = {"description": "printer added by the client", "hostname": "p"}
+    _apply(fake)
+
+    assert _apply(fake, {**SPEC, "dns_hosts": []}) == ["delete dns host msp: siteb-pc"]
+    assert list(fake.tables["host"]) == ["u-own"]
+    assert fake.applied[-1] == "unbound/service/reconfigure"
+
+
+@pytest.mark.parametrize(
+    ("setup", "message"),
+    [
+        (
+            lambda f: f.overrides.update({"unbound/settings/get": {"unbound": {}}}),
+            "no general settings",
+        ),
+        (
+            lambda f: (
+                f.unbound_general.update(enabled="0"),
+                f.overrides.update({"unbound/settings/set": {"result": "failed"}}),
+            ),
+            "unbound/settings/set was refused",
+        ),
+    ],
+)
+def test_resolver_api_surprises_are_errors(fake: FakeOpnsense, setup: Any, message: str) -> None:
+    setup(fake)
+    with pytest.raises(ApiError, match=message):
+        _apply(fake)
 
 
 def test_dry_run_reports_without_writing(fake: FakeOpnsense) -> None:

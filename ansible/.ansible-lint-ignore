@@ -2,6 +2,7 @@
 # which ansible-lint does not see when it checks a role's task files on their own.
 roles/routeros/tasks/base.yml args[module] skip
 roles/routeros/tasks/dhcp.yml args[module] skip
+roles/routeros/tasks/dns.yml args[module] skip
 roles/routeros/tasks/firewall.yml args[module] skip
 roles/routeros/tasks/interfaces.yml args[module] skip
 roles/routeros/tasks/routing.yml args[module] skip

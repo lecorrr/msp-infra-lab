@@ -8,6 +8,9 @@
 - name: DHCP for client VLANs
   ansible.builtin.import_tasks: dhcp.yml
 
+- name: DNS for the site
+  ansible.builtin.import_tasks: dns.yml
+
 - name: WireGuard to the MSP hub
   ansible.builtin.import_tasks: wireguard.yml
 

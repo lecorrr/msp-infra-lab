@@ -78,3 +78,21 @@ rules:
       protocol: ICMP
       source_net: {{ msp_hq_networks | join(',') }}
       destination_net: any
+{% set site = msp_sites | dict2items | selectattr('value.edge', 'equalto', inventory_hostname) | first %}
+# Unbound answers for the site's own names and forwards the rest upstream; the routers list
+# the same names for their sites (routeros/templates/dns_static.yml.j2).
+dns_resolver_enabled: true
+dns_forwarders:
+{% for server in msp_dns_upstream %}
+  - description: "msp: upstream resolver {{ server }}"
+    settings: {server: {{ server }}, port: 53}
+{% endfor %}
+dns_hosts:
+{% for host in groups['linux'] | sort if host.startswith(site.key ~ '-') and not (hostvars[host].linux_interfaces[0].dhcp | default(false)) %}
+  - description: "msp: {{ host }}"
+    settings: {hostname: {{ host.split('-', 1)[1] }}, domain: {{ site.value.domain }}, rr: A, server: {{ hostvars[host].linux_interfaces[0].address.split('/')[0] }}}
+{% endfor %}
+{% for alias, target in (site.value.aliases | default({})).items() %}
+  - description: "msp: {{ alias }}, alias of {{ target }}"
+    settings: {hostname: {{ alias }}, domain: {{ site.value.domain }}, rr: A, server: {{ hostvars[site.key ~ '-' ~ target].linux_interfaces[0].address.split('/')[0] }}}
+{% endfor %}

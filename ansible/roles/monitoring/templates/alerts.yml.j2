@@ -19,6 +19,14 @@ groups:
           summary: "{{ $labels.job }} on {{ $labels.host }} is not reachable"
           runbook: docs/runbooks/site-unreachable.md
 
+      - alert: DnsResolverDown
+        expr: probe_success{job="dns"} == 0
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "The resolver on {{ $labels.host }} does not resolve names"
+          runbook: docs/runbooks/dns-failing.md
+
       - alert: WebsiteDown
         expr: probe_success{job="web"} == 0
         for: 2m

@@ -65,6 +65,19 @@ scrape_configs:
         labels: {site: sitea}
     relabel_configs: *blackbox_relabel
 
+  # Each site's resolver, asked at its LAN address the way an operator at HQ would.
+  - job_name: dns
+    metrics_path: /probe
+    params: {module: [dns_public]}
+    static_configs:
+{% for site, spec in msp_sites.items() | sort %}
+{% set edge = hostvars[spec.edge] %}
+{% set lan = edge.routeros_vlans[0].address if edge.routeros_vlans is defined else edge.opnsense_lan.address %}
+      - targets: ["{{ lan.split('/')[0] }}"]
+        labels: {host: {{ spec.edge }}, site: {{ site }}}
+{% endfor %}
+    relabel_configs: *blackbox_relabel
+
   - job_name: snmp
     metrics_path: /snmp
     params:

@@ -4,6 +4,11 @@
   roles:
     - linux
 
+- name: Public DNS of the stand-in internet
+  hosts: internet
+  roles:
+    - dns_upstream
+
 - name: Monitoring and NTP at HQ
   hosts: monitoring
   roles:

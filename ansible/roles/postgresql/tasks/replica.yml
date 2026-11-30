@@ -37,7 +37,10 @@
           - --wal-method=stream
           - --write-recovery-conf
           - --checkpoint=fast
+          - --no-password
         creates: "{{ postgresql_data_dir }}/standby.signal"
+      # Seconds for a fresh cluster; a stalled clone fails here instead of holding the run.
+      timeout: 600
       become: true
       become_user: postgres
 

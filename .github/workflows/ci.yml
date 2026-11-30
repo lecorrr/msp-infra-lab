@@ -98,7 +98,10 @@ jobs:
             echo '### Lab resource use'
             echo '```'
             free -m
-            df -h /
+            # the lab's own disk: downloaded and built images, then Docker's images and the
+            # containers' writable layers (the VM disks live in those)
+            du -sh lab/.build
+            docker system df
             docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}'
             echo '```'
           } | tee lab/artifacts/resources.md >> "$GITHUB_STEP_SUMMARY"

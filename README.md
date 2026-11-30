@@ -45,10 +45,26 @@ flowchart LR
 | Config management | RouterOS exports versioned in git with drift reports (`msptools routeros-backup`) |
 | Verification | 35 allow/deny checks run from inside the network (`tests/network/matrix.yml`); a second Ansible run must change nothing; the live monitoring must show every target up, every alert rule reading real series and nothing firing (`msptools monitoring-check`); a fresh backup must restore and match the source; both drills must pass |
 
+## What a CI run shows
+
+Every run uploads its reports as the `lab-reports` artifact. From
+[run 46461338039](https://github.com/lecorrr/msp-infra-lab/actions/runs/46461338039)
+(30 November 2026):
+
+| Check | Result |
+|---|---|
+| Policy matrix | 35 of 35 checks as expected, from inside the network |
+| Second Ansible run | no changes on any router, firewall or server |
+| Monitoring | 21 targets up, 13 alert rules reading live series, nothing firing |
+| Restore test | a fresh backup restored with 200 and 1,000 rows, matching the source |
+| Load balancer drill | 0 of 40 client requests failed (26 retried on the other server); server out of rotation in 2 s; alert in Alertmanager after 139 s |
+| Database drill | replica promoted and writing 0.5 s after the primary stopped; committed data kept (RPO 0); alert in Alertmanager after 71 s |
+
 ## Running the lab
 
 Needs a Linux host with KVM, Docker, [containerlab](https://containerlab.dev) 0.83+,
-[uv](https://docs.astral.sh/uv/), `qemu-utils`, about 8 GB of free RAM and 15 GB of disk.
+[uv](https://docs.astral.sh/uv/) and `qemu-utils`. The running lab uses about 4 GB of RAM, half
+of it the OPNsense VM; CI records memory and disk use in each run's job summary.
 
 ```bash
 make install       # Python tools, Ansible and linters from uv.lock

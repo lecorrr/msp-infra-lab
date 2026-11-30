@@ -48,7 +48,7 @@ flowchart LR
 ## What a CI run shows
 
 Every run uploads its reports as the `lab-reports` artifact. From
-[run 46461338039](https://github.com/lecorrr/msp-infra-lab/actions/runs/46461338039)
+[run 46529969318](https://github.com/lecorrr/msp-infra-lab/actions/runs/46529969318)
 (30 November 2026):
 
 | Check | Result |
@@ -56,9 +56,10 @@ Every run uploads its reports as the `lab-reports` artifact. From
 | Policy matrix | 35 of 35 checks as expected, from inside the network |
 | Second Ansible run | no changes on any router, firewall or server |
 | Monitoring | 21 targets up, 13 alert rules reading live series, nothing firing |
-| Restore test | a fresh backup restored with 200 and 1,000 rows, matching the source |
-| Load balancer drill | 0 of 40 client requests failed (26 retried on the other server); server out of rotation in 2 s; alert in Alertmanager after 139 s |
-| Database drill | replica promoted and writing 0.5 s after the primary stopped; committed data kept (RPO 0); alert in Alertmanager after 71 s |
+| Restore test | a fresh backup restored into a throwaway server in 0.5 s, with 200 and 1,000 rows matching the source |
+| Load balancer drill | 0 of 40 client requests failed (21 retried on the other server); server out of rotation in 2 s; alert in Alertmanager after 134 s, cleared 10 s after recovery |
+| Database drill | replica promoted and writing 0.5 s after the primary stopped; committed data kept (RPO 0); alert in Alertmanager after 76 s |
+| Second deploy | the same checkout deployed again over the first deployment's state, with the Grafana secret emptied: every node configured, 35 of 35 checks, 21 targets up and nothing firing |
 
 ## Running the lab
 

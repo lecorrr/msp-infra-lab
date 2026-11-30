@@ -139,6 +139,8 @@ jobs:
           name: lab-reports
           path: lab/artifacts/
           if-no-files-found: ignore
+          # a re-run of the job replaces the reports instead of failing on the name
+          overwrite: true
 
       - name: Tear down
         if: always()

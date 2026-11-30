@@ -9,6 +9,7 @@
   community.routeros.api_modify:
     path: ip firewall filter
     handle_absent_entries: remove
+    handle_entries_content: remove_as_much_as_possible
     ensure_order: true
     data: "{{ query('ansible.builtin.template', 'filter.yml.j2') | first | from_yaml }}"
 
@@ -16,6 +17,7 @@
   community.routeros.api_modify:
     path: ip firewall nat
     handle_absent_entries: remove
+    handle_entries_content: remove_as_much_as_possible
     ensure_order: true
     data:
       - chain: srcnat

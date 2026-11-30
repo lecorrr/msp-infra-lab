@@ -3,5 +3,6 @@
   interface: vlan{{ vlan.id }}-{{ vlan.name }}
   address-pool: pool-{{ vlan.name }}
   lease-time: {{ vlan.dhcp.lease_time }}
+  disabled: false
   comment: "msp: {{ vlan.name }}"
 {% endfor %}

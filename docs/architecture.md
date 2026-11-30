@@ -88,4 +88,5 @@ Every row is a check in `tests/network/matrix.yml`.
 | Chrony with `-x` (containers share the host clock) | Chrony steers the clock |
 | Generated secrets in `lab/.secrets/` | Vault or a secrets manager |
 | The ISP's dnsmasq stands in for public DNS and knows one name | The ISP's or a public resolver |
+| OPNsense forwards the lab's public zone on its own, so Unbound's rebinding protection, which counts TEST-NET-3 as private, keeps its answers | One forwarder for everything |
 | Servers resolve through Docker's DNS on the management network, so packages install | Servers use their site's edge resolver |

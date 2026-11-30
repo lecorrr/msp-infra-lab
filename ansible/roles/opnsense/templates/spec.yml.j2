@@ -82,10 +82,16 @@ rules:
 # Unbound answers for the site's own names and forwards the rest upstream; the routers list
 # the same names for their sites (routeros/templates/dns_static.yml.j2).
 dns_resolver_enabled: true
+{% set public_zone = msp_dns_public_name.name.split('.', 1)[1] %}
 dns_forwarders:
 {% for server in msp_dns_upstream %}
   - description: "msp: upstream resolver {{ server }}"
     settings: {server: {{ server }}, port: 53}
+  # Unbound's rebinding protection drops answers in reserved ranges, and the lab's stand-in
+  # internet is TEST-NET-3. A domain with its own forward is exempt, so the lab's public zone
+  # gets one; real public addresses need nothing of the kind.
+  - description: "msp: lab public zone {{ public_zone }} via {{ server }}"
+    settings: {domain: {{ public_zone }}, server: {{ server }}, port: 53}
 {% endfor %}
 dns_hosts:
 {% for host in groups['linux'] | sort if host.startswith(site.key ~ '-') and not (hostvars[host].linux_interfaces[0].dhcp | default(false)) %}

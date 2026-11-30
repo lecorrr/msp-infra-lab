@@ -1,4 +1,13 @@
 ---
+- name: Replication password for the postgres user, read by the clone and by the standby
+  ansible.builtin.copy:
+    dest: /var/lib/postgresql/.pgpass
+    content: "{{ postgresql_primary_ip }}:5432:replication:replicator:{{ postgresql_replicator_password }}\n"
+    owner: postgres
+    group: postgres
+    mode: "0600"
+  no_log: true
+
 - name: Is this node already a standby?
   ansible.builtin.stat:
     path: "{{ postgresql_data_dir }}/standby.signal"
@@ -29,11 +38,8 @@
           - --write-recovery-conf
           - --checkpoint=fast
         creates: "{{ postgresql_data_dir }}/standby.signal"
-      environment:
-        PGPASSWORD: "{{ postgresql_replicator_password }}"
       become: true
       become_user: postgres
-      no_log: true
 
     - name: Start as a standby
       ansible.builtin.systemd_service:

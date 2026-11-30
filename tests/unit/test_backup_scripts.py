@@ -163,6 +163,8 @@ def test_backup_then_restore_test_bring_back_every_row(lab: Lab) -> None:
     report = json.loads((lab.base / "report" / "restore-test.json").read_text("utf-8"))
     assert report["tables"] == SAMPLE_ROWS
     assert report["dump"].startswith("appdb-")
+    # timed to the millisecond, so a fast restore does not read as zero
+    assert 0 < report["restore_seconds"] < 120
     assert lab.metric('msp_restore_test_last_run_success{database="appdb"}') == "1"
     assert lab.metric('msp_restore_test_rows{database="appdb"}') == "1200"
     # the throwaway server and its files are gone

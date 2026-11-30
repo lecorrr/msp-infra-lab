@@ -12,7 +12,8 @@ database={{ app_database | quote }}
 # The server runs as postgres. Tests run the whole script as an unprivileged user and set
 # MSP_AS_POSTGRES to an empty string.
 read -r -a as_postgres <<< "${MSP_AS_POSTGRES-runuser -u postgres --}"
-started=$(date +%s)
+# microseconds; a small database restores in under a second
+started_us=${EPOCHREALTIME/./}
 work=""
 
 write_metrics() {
@@ -73,7 +74,8 @@ work=$("${as_postgres[@]}" mktemp -d "${TMPDIR:-/var/tmp}/msp-restore.XXXXXX")
 counts=$("${as_postgres[@]}" "$bin/psql" -h "$work" -U postgres -d restored -XAtq \
     -v ON_ERROR_STOP=1 -F '|' -f {{ pg_backup_count_sql | quote }})
 IFS='|' read -r tables_json tables rows <<< "$counts"
-seconds=$(( $(date +%s) - started ))
+elapsed_us=$(( ${EPOCHREALTIME/./} - started_us ))
+seconds=$(printf '%d.%03d' $((elapsed_us / 1000000)) $(((elapsed_us / 1000) % 1000)))
 
 mkdir -p "$(dirname "$report")"
 printf '{"dump": "%s", "dump_bytes": %s, "restore_seconds": %s, "tables": %s, "finished_at": "%s"}\n' \

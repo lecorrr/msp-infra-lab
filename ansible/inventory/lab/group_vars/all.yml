@@ -5,6 +5,8 @@ lab_secrets_dir: "{{ inventory_dir }}/../../../lab/.secrets"
 lab_artifacts_dir: "{{ inventory_dir }}/../../../lab/artifacts"
 
 msp_mgmt_subnet: 172.30.30.0/24
+# Public addresses of the lab: the site edges' WAN links and the stand-in internet.
+msp_lab_internet: 203.0.113.0/24
 msp_hq_networks: [10.10.0.0/16]
 msp_monitoring_ip: 10.10.10.10
 msp_backup_ip: 10.10.10.20
@@ -28,6 +30,10 @@ msp_sites:
   hq: {networks: [10.10.0.0/16], edge: hq-rtr}
   sitea: {networks: [10.20.0.0/16], edge: sitea-rtr}
   siteb: {networks: [10.30.0.0/16], edge: siteb-fw}
+# Everything the lab addresses: the sites, the tunnel subnet and the stand-in internet.
+msp_lab_prefixes: >-
+  {{ (msp_sites.values() | map(attribute='networks') | flatten)
+     + [msp_wireguard.subnet, msp_lab_internet] }}
 
 # Application tier at client site A.
 app_database: appdb

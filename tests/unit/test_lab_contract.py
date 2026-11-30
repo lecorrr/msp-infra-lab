@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from collections import defaultdict
 from typing import Any
+from urllib.parse import urlparse
 
 import pytest
 import yaml
@@ -99,6 +101,28 @@ def test_wireguard_members_are_the_site_edges(
     assert wg["hub"] in wg["members"]
     hub_wan = inventory.host(wg["hub"]).vars["routeros_wan"]["address"].split("/")[0]
     assert wg["hub_endpoint"] == hub_wan
+
+
+def test_lab_routes_cover_every_probed_address_and_nothing_else(all_vars: dict[str, Any]) -> None:
+    # msp_lab_prefixes in group_vars/all.yml; hosts route exactly these through the lab, so a
+    # probe outside them would test the management network, and a wider prefix can capture
+    # the CI runner's own services (its DNS server sits in 10/8).
+    prefixes = [
+        ipaddress.ip_network(net)
+        for site in all_vars["msp_sites"].values()
+        for net in site["networks"]
+    ]
+    prefixes += [
+        ipaddress.ip_network(all_vars["msp_wireguard"]["subnet"]),
+        ipaddress.ip_network(all_vars["msp_lab_internet"]),
+    ]
+    matrix = yaml.safe_load((ROOT / "tests" / "network" / "matrix.yml").read_text("utf-8"))
+    for check in matrix["checks"]:
+        target = ipaddress.ip_address(check.get("target") or urlparse(check["url"]).hostname)
+        assert any(target in net for net in prefixes), check["name"]
+    management = ipaddress.ip_network(all_vars["msp_mgmt_subnet"])
+    assert not any(net.overlaps(management) for net in prefixes)
+    assert all(net.prefixlen >= 16 for net in prefixes)
 
 
 def test_every_alert_points_to_an_existing_runbook() -> None:

@@ -2,6 +2,7 @@
 ansible_user: ansible
 ansible_become: true
 linux_timezone: UTC
-# Every host routes the lab's private ranges through its site router; the default route stays
-# on the management network so packages can be installed.
-linux_lab_routes: [10.0.0.0/8, 203.0.113.0/24]
+# Every host sends the lab's own prefixes to its site router; the default route stays on the
+# management network so packages can be installed. Not all of 10.0.0.0/8: the CI runner's DNS
+# server is in 10/8, and Docker's resolver queries it from inside each container.
+linux_lab_routes: "{{ msp_lab_prefixes }}"

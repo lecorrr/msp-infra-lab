@@ -1,4 +1,11 @@
 ---
+# Runs after the WireGuard tasks: list members and addresses refer to wg-msp.
+- name: Interface list members
+  community.routeros.api_modify:
+    path: interface list member
+    handle_absent_entries: remove
+    data: "{{ query('ansible.builtin.template', 'list_members.yml.j2') | first | from_yaml }}"
+
 - name: IP addresses (the management address on ether1 is left alone)
   community.routeros.api_modify:
     path: ip address

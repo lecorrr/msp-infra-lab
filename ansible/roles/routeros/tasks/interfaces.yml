@@ -36,12 +36,6 @@
     handle_absent_entries: remove
     data: "{{ query('ansible.builtin.template', 'vlan_interfaces.yml.j2') | first | from_yaml }}"
 
-- name: Interface list members
-  community.routeros.api_modify:
-    path: interface list member
-    handle_absent_entries: remove
-    data: "{{ query('ansible.builtin.template', 'list_members.yml.j2') | first | from_yaml }}"
-
 - name: Limit neighbour discovery and MAC access to the management port
   community.routeros.api_modify:
     path: "{{ item.path }}"

@@ -30,7 +30,8 @@ jobs:
   lab:
     needs: check
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # Each lab step has its own limit, so a hang fails that step and the diagnostics run.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7
@@ -63,35 +64,42 @@ jobs:
           key: images-${{ env.ROUTEROS_VERSION }}-${{ env.OPNSENSE_RELEASE }}
 
       - name: Build lab images
+        timeout-minutes: 20
         run: make lab-images
 
       - name: Deploy the lab
+        timeout-minutes: 20
         run: make lab-up
 
       - name: Configure everything with Ansible
+        timeout-minutes: 30
         run: make lab-configure
 
       - name: Second run changes nothing
+        timeout-minutes: 20
         run: make lab-idempotency
 
       - name: Network policy matrix
+        timeout-minutes: 10
         run: make lab-test
 
       - name: Router configuration backup
+        timeout-minutes: 5
         run: make lab-backup
 
       - name: Database failover drill
+        timeout-minutes: 10
         run: make lab-drill
 
       - name: Collect node logs
-        if: failure()
+        if: failure() || cancelled()
         run: |
           mkdir -p lab/artifacts/node-logs
           for c in $(docker ps -a --filter label=containerlab=msp --format '{{.Names}}'); do
             docker logs --tail 200 "$c" > "lab/artifacts/node-logs/$c.log" 2>&1 || true
             # Linux nodes only; the router and firewall containers have no networkctl
             if docker exec "$c" test -x /usr/bin/networkctl 2>/dev/null; then
-              docker exec "$c" sh -c 'ip -brief address; ip route; cat /etc/resolv.conf; networkctl list --no-pager; journalctl -b --no-pager -n 300' \
+              docker exec "$c" sh -c 'ip link; ip -brief address; ip route; cat /etc/resolv.conf; networkctl list --no-pager; journalctl -b --no-pager -n 300' \
                 > "lab/artifacts/node-logs/$c.state" 2>&1 || true
             fi
           done

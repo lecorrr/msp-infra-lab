@@ -89,6 +89,11 @@ jobs:
           mkdir -p lab/artifacts/node-logs
           for c in $(docker ps -a --filter label=containerlab=msp --format '{{.Names}}'); do
             docker logs --tail 200 "$c" > "lab/artifacts/node-logs/$c.log" 2>&1 || true
+            # Linux nodes only; the router and firewall containers have no networkctl
+            if docker exec "$c" test -x /usr/bin/networkctl 2>/dev/null; then
+              docker exec "$c" sh -c 'ip -brief address; ip route; networkctl list --no-pager; journalctl -b --no-pager -n 300' \
+                > "lab/artifacts/node-logs/$c.state" 2>&1 || true
+            fi
           done
 
       - name: Upload reports

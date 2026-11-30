@@ -117,3 +117,11 @@
 
 - name: Apply network changes before roles that depend on them
   ansible.builtin.meta: flush_handlers
+
+- name: Wait until networkd reports every data interface configured
+  ansible.builtin.command:
+    argv: >-
+      {{ ['/usr/lib/systemd/systemd-networkd-wait-online', '--timeout=60']
+         + (linux_interfaces | map(attribute='name') | map('regex_replace', '^', '--interface=') | list) }}
+  changed_when: false
+  when: linux_interfaces | length > 0

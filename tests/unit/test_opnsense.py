@@ -46,6 +46,14 @@ def test_first_apply_builds_everything_reconfiguring_each_phase(fake: FakeOpnsen
     ]
 
 
+def test_reconfigure_calls_may_wait_for_reloads_already_running(fake: FakeOpnsense) -> None:
+    _apply(fake)
+
+    for service in fake.applied:
+        assert fake.read_timeouts[service] == opn.SERVICE_TIMEOUT_S
+    assert fake.read_timeouts["firewall/filter/search_rule"] == 5.0  # the client's own default
+
+
 def test_second_apply_changes_nothing(fake: FakeOpnsense) -> None:
     _apply(fake)
     fake.applied.clear()
@@ -172,13 +180,20 @@ def test_bad_api_answers_are_errors(response: httpx.Response, message: str) -> N
             api.rows("firewall/filter/search_rule")
 
 
-def test_network_error_is_an_api_error() -> None:
-    def refuse(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("connection refused")
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (httpx.ConnectError("connection refused"), "ConnectError: connection refused"),
+        (httpx.ReadTimeout("timed out"), r"no answer within 5\.0 s \(ReadTimeout\)"),
+    ],
+)
+def test_network_errors_are_api_errors(error: httpx.HTTPError, message: str) -> None:
+    def fail(request: httpx.Request) -> httpx.Response:
+        raise error
 
     with (
-        httpx.Client(transport=httpx.MockTransport(refuse), base_url="https://fw") as http,
-        pytest.raises(ApiError, match="ConnectError"),
+        httpx.Client(transport=httpx.MockTransport(fail), base_url="https://fw") as http,
+        pytest.raises(ApiError, match=message),
     ):
         opn.OpnsenseClient(http).call("GET", "core/firmware/status")
 

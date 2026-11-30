@@ -35,6 +35,10 @@ log = logging.getLogger(__name__)
 
 MANAGED_PREFIX = "msp:"
 Scalar = str | int | bool
+# A reconfigure queues behind any firewall reload already running (OPNsense serialises them),
+# such as the one a newly configured interface starts when its link comes up, and OPNsense
+# gives each action behind an API call up to 120 s.
+SERVICE_TIMEOUT_S = 180.0
 
 
 def _as_api_value(value: Scalar | list[str]) -> str:
@@ -182,9 +186,22 @@ class OpnsenseClient:
     def __init__(self, client: httpx.Client) -> None:
         self._http = client
 
-    def call(self, method: str, path: str, body: Mapping[str, Any] | None = None) -> Any:
+    def call(
+        self,
+        method: str,
+        path: str,
+        body: Mapping[str, Any] | None = None,
+        *,
+        timeout_s: float | None = None,
+    ) -> Any:
+        timeout = httpx.USE_CLIENT_DEFAULT if timeout_s is None else timeout_s
         try:
-            response = self._http.request(method, f"/api/{path}", json=body)
+            response = self._http.request(method, f"/api/{path}", json=body, timeout=timeout)
+        except httpx.TimeoutException as e:
+            limit = timeout_s if timeout_s is not None else self._http.timeout.read
+            raise ApiError(
+                f"{method} /api/{path}: no answer within {limit} s ({type(e).__name__})"
+            ) from e
         except httpx.HTTPError as e:
             raise ApiError(f"{method} /api/{path}: {type(e).__name__}: {e}") from e
         if response.status_code != 200:
@@ -390,7 +407,7 @@ class Applier:
     def _flush(self) -> None:
         for service in sorted(self._plan.reconfigure, key=_SERVICE_ORDER.index):
             if not self._dry_run:
-                self._api.call("POST", service, {})
+                self._api.call("POST", service, {}, timeout_s=SERVICE_TIMEOUT_S)
         self._plan.reconfigure.clear()
 
 

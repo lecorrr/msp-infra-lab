@@ -68,6 +68,7 @@ class FakeOpnsense:
         }
         self.general = {"enabled": "0"}
         self.applied: list[str] = []
+        self.read_timeouts: dict[str, float | None] = {}
         self.writes = 0
 
     def _relations(self) -> dict[str, dict[str, str]]:
@@ -75,6 +76,7 @@ class FakeOpnsense:
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path.removeprefix("/api/")
+        self.read_timeouts[path] = request.extensions["timeout"]["read"]
         body = json.loads(request.content) if request.content else {}
         reply = self._route(request.method, path, body)
         if reply is None:

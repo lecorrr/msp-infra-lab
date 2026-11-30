@@ -23,8 +23,11 @@ jobs:
         with:
           python-version: "3.13"
       - run: uv sync --locked
-      - name: PHP for the tests of the scripts sent to OPNsense
-        run: command -v php || (sudo apt-get update -q && sudo apt-get install -y -q php-cli)
+      # php runs the scripts sent to OPNsense, promtool the alert rule tests
+      - name: Tools for the tests
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends php-cli prometheus
       - run: make check
 
   lab:
@@ -82,6 +85,10 @@ jobs:
       - name: Network policy matrix
         timeout-minutes: 10
         run: make lab-test
+
+      - name: Monitoring sees every target and nothing firing
+        timeout-minutes: 10
+        run: make lab-monitoring
 
       - name: Router configuration backup
         timeout-minutes: 5

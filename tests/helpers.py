@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import os
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from types import TracebackType
 from typing import Self
+
+import pytest
 
 from msptools.ssh import CommandResult
 
@@ -11,6 +15,16 @@ ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
 
 Handler = Callable[[str], CommandResult]
+
+
+def required_tool(name: str, purpose: str) -> str:
+    """Path of a tool a test runs; missing is a skip on a laptop and a failure in CI."""
+    found = shutil.which(name)
+    if found:
+        return found
+    if os.environ.get("CI"):
+        pytest.fail(f"{name} is not installed, so {purpose} cannot be tested")
+    pytest.skip(f"{name} is not installed")
 
 
 def ok(command: str, stdout: str = "") -> CommandResult:

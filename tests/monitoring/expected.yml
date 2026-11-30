@@ -1,0 +1,16 @@
+# What the healthy lab must show, checked by `make lab-monitoring` (msptools monitoring-check).
+# Every alert rule lists the series it reads: a misspelt metric or a missing exporter then
+# fails the check, instead of leaving that alert silent for good.
+jobs: [prometheus, node, haproxy, postgres, tunnel, web, snmp]
+dashboard: msp-fleet
+alerts:
+  SiteTunnelDown: ['probe_success{job="tunnel"}']
+  ScrapeTargetDown: ['up{job=~"node|haproxy|postgres|snmp"}']
+  WebsiteDown: ['probe_success{job="web"}']
+  LoadBalancerBackendDown: ['haproxy_backend_active_servers{proxy="apps"}']
+  DiskSpaceLow: [node_filesystem_avail_bytes, node_filesystem_size_bytes]
+  PostgresDown: ['pg_up{job="postgres"}']
+  PostgresReplicationLag: ['pg_replication_lag_seconds{job="postgres"}']
+  BackupStale: [msp_backup_last_success_timestamp_seconds]
+  BackupFailed: [msp_backup_last_run_success]
+  RouterInterfaceDown: ['ifOperStatus{job="snmp"}', 'ifAdminStatus{job="snmp"}']

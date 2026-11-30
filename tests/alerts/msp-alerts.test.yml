@@ -1,0 +1,206 @@
+# Unit tests for the alert rules, run by `promtool test rules` (tests/unit/test_alert_rules.py
+# renders ansible/roles/monitoring/templates/alerts.yml.j2 next to this file first).
+# Each rule must stay quiet before its `for` window ends and on healthy series, then fire with
+# exactly these labels and annotations.
+rule_files:
+  - msp-alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  - name: a tunnel address that stops answering
+    interval: 15s
+    input_series:
+      - series: 'probe_success{job="tunnel", instance="10.255.0.2", host="sitea-rtr", site="sitea"}'
+        values: '1 0x20'
+      - series: 'probe_success{job="tunnel", instance="10.255.0.3", host="siteb-fw", site="siteb"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: SiteTunnelDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: SiteTunnelDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: tunnel, instance: 10.255.0.2, host: sitea-rtr, site: sitea}
+            exp_annotations:
+              summary: WireGuard tunnel address of sitea-rtr does not answer
+              runbook: docs/runbooks/site-unreachable.md
+
+  - name: an exporter that stops answering, and Prometheus itself, which is not paged
+    interval: 15s
+    input_series:
+      - series: 'up{job="node", instance="10.10.10.20:9100", host="hq-backup", site="hq"}'
+        values: '1 0x20'
+      - series: 'up{job="prometheus", instance="localhost:9090"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ScrapeTargetDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: ScrapeTargetDown
+        exp_alerts:
+          - exp_labels: {severity: warning, job: node, instance: "10.10.10.20:9100", host: hq-backup, site: hq}
+            exp_annotations:
+              summary: node on hq-backup is not reachable
+              runbook: docs/runbooks/site-unreachable.md
+
+  - name: the client application failing its HTTP check
+    interval: 15s
+    input_series:
+      - series: 'probe_success{job="web", instance="http://10.20.20.10/", site="sitea"}'
+        values: '1 0x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: WebsiteDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: WebsiteDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: web, instance: "http://10.20.20.10/", site: sitea}
+            exp_annotations:
+              summary: Client application at http://10.20.20.10/ fails its check
+              runbook: docs/runbooks/web-down.md
+
+  - name: one application server out of rotation
+    interval: 15s
+    input_series:
+      - series: 'haproxy_backend_active_servers{job="haproxy", instance="10.20.20.10:8405", host="sitea-lb", site="sitea", proxy="apps"}'
+        values: '2 1x20'
+      - series: 'haproxy_backend_active_servers{job="haproxy", instance="10.20.20.10:8405", host="sitea-lb", site="sitea", proxy="stats"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: LoadBalancerBackendDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: LoadBalancerBackendDown
+        exp_alerts:
+          - exp_labels: {severity: warning, job: haproxy, instance: "10.20.20.10:8405", host: sitea-lb, site: sitea, proxy: apps}
+            exp_annotations:
+              summary: Only 1 application servers are in rotation
+              runbook: docs/runbooks/web-down.md
+
+  - name: a disk under 10% free, ignoring overlay and tmpfs
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{host="hq-backup", device="/dev/vdb1", fstype="ext4", mountpoint="/srv"}'
+        values: '5x20'
+      - series: 'node_filesystem_size_bytes{host="hq-backup", device="/dev/vdb1", fstype="ext4", mountpoint="/srv"}'
+        values: '100x20'
+      - series: 'node_filesystem_avail_bytes{host="hq-backup", device="overlay", fstype="overlay", mountpoint="/"}'
+        values: '1x20'
+      - series: 'node_filesystem_size_bytes{host="hq-backup", device="overlay", fstype="overlay", mountpoint="/"}'
+        values: '100x20'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: DiskSpaceLow
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: DiskSpaceLow
+        exp_alerts:
+          - exp_labels: {severity: warning, host: hq-backup, device: /dev/vdb1, fstype: ext4, mountpoint: /srv}
+            exp_annotations:
+              summary: "hq-backup: /srv has under 10% free"
+              runbook: docs/runbooks/disk-full.md
+
+  - name: a PostgreSQL server that stops while its exporter keeps answering
+    interval: 15s
+    input_series:
+      - series: 'pg_up{job="postgres", instance="10.20.20.31:9187", host="sitea-db1", site="sitea"}'
+        values: '1 0x10'
+      - series: 'up{job="postgres", instance="10.20.20.31:9187", host="sitea-db1", site="sitea"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: PostgresDown
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: PostgresDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: postgres, instance: "10.20.20.31:9187", host: sitea-db1, site: sitea}
+            exp_annotations:
+              summary: PostgreSQL on sitea-db1 does not accept connections
+              runbook: docs/runbooks/db-failover.md
+      - eval_time: 2m
+        alertname: ScrapeTargetDown
+        exp_alerts: []
+
+  - name: a replica falling behind
+    interval: 1m
+    input_series:
+      - series: 'pg_replication_lag_seconds{job="postgres", instance="10.20.20.32:9187", host="sitea-db2", site="sitea"}'
+        values: '0 120x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: PostgresReplicationLag
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: PostgresReplicationLag
+        exp_alerts:
+          - exp_labels: {severity: warning, job: postgres, instance: "10.20.20.32:9187", host: sitea-db2, site: sitea}
+            exp_annotations:
+              summary: Replica sitea-db2 is 2m 0s behind
+              runbook: docs/runbooks/db-failover.md
+
+  # Timestamps are seconds since the start of the test: one that keeps pace with time() is a
+  # fresh backup, and one far below it is a backup that stopped happening.
+  - name: backups that stopped succeeding
+    interval: 1m
+    input_series:
+      - series: 'msp_backup_last_success_timestamp_seconds{job="node", instance="10.10.10.20:9100", host="hq-backup", site="hq", database="appdb"}'
+        values: '-100000x20'
+      - series: 'msp_backup_last_success_timestamp_seconds{job="node", instance="10.10.10.20:9100", host="hq-backup", site="hq", database="fresh"}'
+        values: '0+60x20'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: BackupStale
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: BackupStale
+        exp_alerts:
+          - exp_labels: {severity: critical, job: node, instance: "10.10.10.20:9100", host: hq-backup, site: hq, database: appdb}
+            exp_annotations:
+              summary: No good backup of appdb for over 26 hours
+              runbook: docs/runbooks/backup-failed.md
+
+  - name: a backup run that failed pages at once
+    interval: 1m
+    input_series:
+      - series: 'msp_backup_last_run_success{job="node", instance="10.10.10.20:9100", host="hq-backup", site="hq", database="appdb"}'
+        values: '1 0'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: BackupFailed
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: BackupFailed
+        exp_alerts:
+          - exp_labels: {severity: critical, job: node, instance: "10.10.10.20:9100", host: hq-backup, site: hq, database: appdb}
+            exp_annotations:
+              summary: The last backup run of appdb failed
+              runbook: docs/runbooks/backup-failed.md
+
+  - name: a router port that goes down, not one disabled on purpose
+    interval: 15s
+    input_series:
+      - series: 'ifOperStatus{job="snmp", instance="10.255.0.2", host="sitea-rtr", site="sitea", ifIndex="3", ifName="ether3"}'
+        values: '1 2x20'
+      - series: 'ifAdminStatus{job="snmp", instance="10.255.0.2", host="sitea-rtr", site="sitea", ifIndex="3", ifName="ether3"}'
+        values: '1x20'
+      - series: 'ifOperStatus{job="snmp", instance="10.255.0.2", host="sitea-rtr", site="sitea", ifIndex="9", ifName="ether9"}'
+        values: '2x20'
+      - series: 'ifAdminStatus{job="snmp", instance="10.255.0.2", host="sitea-rtr", site="sitea", ifIndex="9", ifName="ether9"}'
+        values: '2x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: RouterInterfaceDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: RouterInterfaceDown
+        exp_alerts:
+          - exp_labels: {severity: warning, job: snmp, instance: 10.255.0.2, host: sitea-rtr, site: sitea, ifIndex: "3", ifName: ether3}
+            exp_annotations:
+              summary: sitea-rtr interface ether3 is down
+              runbook: docs/runbooks/site-unreachable.md

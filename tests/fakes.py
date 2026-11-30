@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import uuid
 from pathlib import Path
@@ -14,8 +14,7 @@ from types import TracebackType
 from typing import Any, Self
 
 import httpx
-import pytest
-from helpers import FIXTURES, FakeRunner, fail, ok
+from helpers import FIXTURES, FakeRunner, fail, ok, required_tool
 
 from msptools import opnsense
 from msptools.ssh import CommandResult
@@ -165,12 +164,7 @@ NANO_INTERFACES = {
 
 
 def php_binary() -> str:
-    found = shutil.which("php")
-    if found:
-        return found
-    if os.environ.get("CI"):
-        pytest.fail("php is not installed, so the scripts sent to OPNsense cannot be tested")
-    pytest.skip("php is not installed")
+    return required_tool("php", "the scripts sent to OPNsense")
 
 
 class FirewallShell:
@@ -367,3 +361,72 @@ class Cluster:
         token = re.search(r"token = '([^']+)'", sql)
         assert token, sql
         return str(self.rows[host].count(token.group(1)))
+
+
+class FakeMonitoringStack:
+    """Prometheus, Alertmanager and Grafana APIs of a healthy lab, as their real replies look."""
+
+    def __init__(self, expected: dict[str, Any], password: str = "grafana-pw") -> None:
+        self.password = password
+        self.targets: list[dict[str, Any]] = [
+            {"labels": {"job": job, "instance": f"{job}-1"}, "health": "up", "lastError": ""}
+            for job in expected["jobs"]
+        ]
+        self.missing_series: set[str] = set()
+        self.rules: list[dict[str, Any]] = [
+            {"name": name, "type": "alerting", "health": "ok", "lastError": ""}
+            for name in expected["alerts"]
+        ]
+        self.alerts: list[dict[str, Any]] = []
+        self.am_alerts: list[dict[str, Any]] = []
+        self.alertmanagers = [{"url": "http://localhost:9093/api/v2/alerts"}]
+        self.grafana = {"database": "ok", "version": "12.3.0"}
+        self.dashboard: dict[str, Any] = {
+            "dashboard": {"uid": expected["dashboard"], "title": "MSP fleet"},
+            "meta": {"provisioned": True},
+        }
+        self.requests: list[str] = []
+
+    def fire(self, name: str, labels: dict[str, str], *, state: str = "firing") -> None:
+        self.alerts.append({"labels": {"alertname": name, **labels}, "state": state})
+
+    def deliver(self, name: str, labels: dict[str, str]) -> None:
+        self.am_alerts.append(
+            {"labels": {"alertname": name, **labels}, "status": {"state": "active"}}
+        )
+
+    def client(self) -> httpx.Client:
+        return httpx.Client(transport=httpx.MockTransport(self.handle))
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(f"{request.url.port} {request.url.path}")
+        port, path = request.url.port, request.url.path
+        if port == 9090:
+            return httpx.Response(200, json={"status": "success", "data": self._prom(request)})
+        if port == 9093 and path == "/api/v2/alerts":
+            return httpx.Response(200, json=self.am_alerts)
+        if port == 3000 and path == "/api/health":
+            return httpx.Response(200, json=self.grafana)
+        if port == 3000 and path.startswith("/api/dashboards/uid/"):
+            token = base64.b64encode(f"admin:{self.password}".encode()).decode()
+            if request.headers.get("authorization") != f"Basic {token}":
+                return httpx.Response(401, json={"message": "invalid username or password"})
+            return httpx.Response(200, json=self.dashboard)
+        return httpx.Response(404, text="not found")
+
+    def _prom(self, request: httpx.Request) -> Any:
+        path = request.url.path
+        if path == "/api/v1/targets":
+            return {"activeTargets": self.targets, "droppedTargets": []}
+        if path == "/api/v1/query":
+            selector = request.url.params["query"].removeprefix("count(").removesuffix(")")
+            if selector in self.missing_series:
+                return {"resultType": "vector", "result": []}
+            return {"resultType": "vector", "result": [{"metric": {}, "value": [1.0, "3"]}]}
+        if path == "/api/v1/rules":
+            return {"groups": [{"name": "msp", "rules": self.rules}]}
+        if path == "/api/v1/alerts":
+            return {"alerts": self.alerts}
+        if path == "/api/v1/alertmanagers":
+            return {"activeAlertmanagers": self.alertmanagers, "droppedAlertmanagers": []}
+        raise AssertionError(f"unexpected Prometheus request {path}")

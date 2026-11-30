@@ -9,10 +9,18 @@ from typing import Any
 
 import httpx
 import pytest
-from fakes import NANO_INTERFACES, SPEC, Cluster, FakeOpnsense, FirewallShell
+import yaml
+from fakes import (
+    NANO_INTERFACES,
+    SPEC,
+    Cluster,
+    FakeMonitoringStack,
+    FakeOpnsense,
+    FirewallShell,
+)
 from helpers import FIXTURES, ROOT, FakeRunner, fail, ok
 
-from msptools import cli, opnsense
+from msptools import cli, monitoring, opnsense
 from msptools.errors import RemoteError
 from msptools.ssh import CommandResult, Runner, SshRunner, SshTarget
 
@@ -278,3 +286,53 @@ def test_real_factory_builds_ssh_runners(tmp_path: Path) -> None:
 def test_command_result_ok() -> None:
     assert CommandResult("x", 0, "", "").ok
     assert not CommandResult("x", 2, "", "").ok
+
+
+EXPECTED = ROOT / "tests" / "monitoring" / "expected.yml"
+
+
+def _monitoring_args(tmp_path: Path) -> list[str]:
+    (tmp_path / "grafana_admin").write_text("pw\n", encoding="utf-8")
+    return [
+        "monitoring-check",
+        "-i",
+        INVENTORY,
+        "--monitoring-host",
+        "hq-mon",
+        "--expect",
+        str(EXPECTED),
+        "--grafana-password-file",
+        str(tmp_path / "grafana_admin"),
+        "--timeout",
+        "0",
+    ]
+
+
+def test_monitoring_check_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    expected = yaml.safe_load(EXPECTED.read_text(encoding="utf-8"))
+    stack = FakeMonitoringStack(expected, password="pw")
+    monkeypatch.setattr(monitoring, "build_http", stack.client)
+    args = [*_monitoring_args(tmp_path), "--report-dir", str(tmp_path / "out")]
+
+    assert cli.main(args) == cli.EXIT_OK
+    assert "Scrape targets up" in capsys.readouterr().out
+    report = json.loads((tmp_path / "out" / "monitoring-check.json").read_text(encoding="utf-8"))
+    assert report["alert_rules"] == len(expected["alerts"])
+    assert "9090 /api/v1/targets" in stack.requests
+
+
+def test_monitoring_check_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    expected = yaml.safe_load(EXPECTED.read_text(encoding="utf-8"))
+    stack = FakeMonitoringStack(expected, password="pw")
+    stack.fire("BackupFailed", {"database": "appdb"})
+    monkeypatch.setattr(monitoring, "build_http", stack.client)
+    args = _monitoring_args(tmp_path)
+
+    assert cli.main(args) == cli.EXIT_FAILED
+    assert "alert BackupFailed firing (database=appdb)" in capsys.readouterr().err
+    missing = [*args[:-4], "--grafana-password-file", str(tmp_path / "none")]
+    assert cli.main(missing) == cli.EXIT_USAGE

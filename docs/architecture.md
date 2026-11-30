@@ -48,8 +48,12 @@ Every row is a check in `tests/network/matrix.yml`.
 - **Backups from the replica, pulled to HQ.** The primary carries no backup load, backups
   leave the client site, and each run publishes its result for the `BackupStale` and
   `BackupFailed` alerts.
-- **Proof, not intent.** The policy matrix, the idempotency run and the failover drill run in CI
-  against the real network operating systems.
+- **Alerts that can fire.** Every rule has a `promtool` unit test, and the lab check fails when
+  a rule reads a series that does not exist, which is how an alert usually goes silent for
+  good. `PostgresDown` watches `pg_up`, because the exporter keeps answering when the
+  database behind it stops.
+- **Proof, not intent.** The policy matrix, the idempotency run, the monitoring check and the
+  failover drill run in CI against the real network operating systems.
 
 ## Lab versus production
 

@@ -39,10 +39,10 @@ flowchart LR
 | Multi-site | Hub-and-spoke WireGuard; HQ reaches every client, clients cannot reach each other or HQ |
 | Linux | nftables host firewalls, SSH hardening, chrony, node_exporter, systemd units; Debian 13 |
 | Services | HAProxy with health checks in front of two Nginx nodes; PostgreSQL 17 primary and streaming replica |
-| Monitoring | Prometheus over the tunnels: node, HAProxy, PostgreSQL, SNMP from routers, ICMP and HTTP probes; alert rules linked to runbooks; Grafana dashboard |
+| Monitoring | Prometheus over the tunnels: node, HAProxy, PostgreSQL, SNMP from routers, ICMP and HTTP probes; alert rules linked to runbooks and unit-tested with `promtool`; Grafana dashboard |
 | Backup and DR | Nightly `pg_dump` from the replica to HQ with verification, retention and a staleness alert; scripted failover drill that measures RTO and RPO |
 | Config management | RouterOS exports versioned in git with drift reports (`msptools routeros-backup`) |
-| Verification | 24 allow/deny checks run from inside the network (`tests/network/matrix.yml`); a second Ansible run must change nothing |
+| Verification | 24 allow/deny checks run from inside the network (`tests/network/matrix.yml`); a second Ansible run must change nothing; the live monitoring must show every target up, every alert rule reading real series and nothing firing (`msptools monitoring-check`) |
 
 ## Running the lab
 
@@ -52,12 +52,12 @@ Needs a Linux host with KVM, Docker, [containerlab](https://containerlab.dev) 0.
 ```bash
 make install       # Python tools, Ansible and linters from uv.lock
 make lab-images    # MikroTik CHR 7.23.5 and OPNsense 26.7 from the vendors' own images
-make lab-all       # deploy, configure, verify idempotency, policy matrix, backups, failover drill
+make lab-all       # deploy, configure, idempotency, policy matrix, monitoring, backups, drills
 make lab-down
 ```
 
 The steps of `lab-all` can be run one at a time (`lab-up`, `lab-configure`, `lab-idempotency`,
-`lab-test`, `lab-backup`, `lab-drill`). Reports land in `lab/artifacts/`. Grafana is on
+`lab-test`, `lab-monitoring`, `lab-backup`, `lab-drill`). Reports land in `lab/artifacts/`. Grafana is on
 `http://172.30.30.12:3000` (user `admin`, password in `lab/.secrets/grafana_admin`).
 
 ## Development
@@ -67,7 +67,8 @@ make check         # ruff, yamllint, shellcheck, mypy --strict, pytest (coverage
 ```
 
 The tests run the PHP scripts that `msptools` sends to OPNsense against stand-ins for its
-includes, so they need `php` (8.1+) on the machine.
+includes, so they need `php` (8.1+) on the machine; the alert rule tests need `promtool` (from
+the `prometheus` package).
 
 | Path | Contents |
 |---|---|

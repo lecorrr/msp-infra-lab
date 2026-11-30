@@ -47,6 +47,15 @@ groups:
           summary: "{{ $labels.host }}: {{ $labels.mountpoint }} has under 10% free"
           runbook: docs/runbooks/disk-full.md
 
+      # The exporter keeps answering when the database stops, so a dead server shows only here.
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "PostgreSQL on {{ $labels.host }} does not accept connections"
+          runbook: docs/runbooks/db-failover.md
+
       - alert: PostgresReplicationLag
         expr: pg_replication_lag_seconds > 60
         for: 5m

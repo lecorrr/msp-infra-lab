@@ -8,7 +8,7 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from msptools import opnsense, reachability, routeros_backup, wgkeys
+from msptools import monitoring, opnsense, reachability, routeros_backup, wgkeys
 from msptools.drill import Drill, DrillSettings
 from msptools.errors import ConfigError, MspToolsError
 from msptools.inventory import Host, load_inventory
@@ -143,6 +143,37 @@ def _cmd_dr_drill(args: argparse.Namespace) -> int:
     return EXIT_OK if report.passed else EXIT_FAILED
 
 
+def _grafana_auth(path: Path | None) -> tuple[str, str] | None:
+    if path is None:
+        return None
+    try:
+        return ("admin", path.read_text(encoding="utf-8").strip())
+    except OSError as e:
+        raise ConfigError(f"{path}: cannot read the Grafana password: {e.strerror}") from e
+
+
+def _write_report(report_dir: Path | None, stem: str, markdown: str, data: str) -> None:
+    if report_dir is None:
+        return
+    report_dir.mkdir(parents=True, exist_ok=True)
+    (report_dir / f"{stem}.md").write_text(markdown, encoding="utf-8")
+    (report_dir / f"{stem}.json").write_text(data + "\n", encoding="utf-8")
+
+
+def _cmd_monitoring_check(args: argparse.Namespace) -> int:
+    expect = monitoring.load_expectations(args.expect)
+    host = load_inventory(args.inventory).host(args.monitoring_host)
+    with monitoring.build_http() as http:
+        client = monitoring.MonitoringClient(
+            http, host.get_str("ansible_host"), _grafana_auth(args.grafana_password_file)
+        )
+        report = monitoring.check_healthy(client, expect, args.timeout)
+    markdown = report.to_markdown()
+    print(markdown)
+    _write_report(args.report_dir, "monitoring-check", markdown, report.to_json())
+    return EXIT_OK
+
+
 COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "wg-key": _cmd_wg_key,
     "routeros-backup": _cmd_routeros_backup,
@@ -151,6 +182,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "opnsense-bootstrap": _cmd_opnsense_bootstrap,
     "reachability": _cmd_reachability,
     "dr-drill": _cmd_dr_drill,
+    "monitoring-check": _cmd_monitoring_check,
 }
 
 
@@ -221,6 +253,16 @@ def build_parser() -> argparse.ArgumentParser:
     drill.add_argument("--cluster", default="17/main")
     drill.add_argument("--key", type=Path, required=True)
     drill.add_argument("--report-dir", type=Path)
+
+    mon = sub.add_parser(
+        "monitoring-check", help="check that Prometheus, Alertmanager and Grafana are healthy"
+    )
+    mon.add_argument("-i", "--inventory", type=Path, required=True, help="Ansible YAML inventory")
+    mon.add_argument("--monitoring-host", required=True, help="monitoring server in the inventory")
+    mon.add_argument("--expect", type=Path, required=True, help="expected jobs, rules and series")
+    mon.add_argument("--grafana-password-file", type=Path, help="Grafana admin password")
+    mon.add_argument("--timeout", type=float, default=300.0, help="seconds to wait for health")
+    mon.add_argument("--report-dir", type=Path)
     return parser
 
 

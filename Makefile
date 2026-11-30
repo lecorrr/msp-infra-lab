@@ -10,7 +10,7 @@ INVENTORY := ansible/inventory/lab/hosts.yml
 SSH_OPTS := --known-hosts $(SECRETS)/known_hosts --accept-new-host-keys
 
 .PHONY: install check lint types test ansible-lint lab-images lab-up lab-configure \
-        lab-idempotency lab-test lab-backup lab-drill lab-all lab-down
+        lab-idempotency lab-test lab-monitoring lab-backup lab-drill lab-all lab-down
 
 install:
 	uv sync --locked
@@ -54,6 +54,12 @@ lab-test:
 		--key $(SECRETS)/id_ed25519 --matrix tests/network/matrix.yml \
 		| tee $(ARTIFACTS)/reachability.txt
 
+# Every target up, every alert rule reading live series, nothing firing, Grafana provisioned.
+lab-monitoring:
+	uv run msptools monitoring-check -i $(INVENTORY) --monitoring-host hq-mon \
+		--expect tests/monitoring/expected.yml \
+		--grafana-password-file $(SECRETS)/grafana_admin --report-dir $(ARTIFACTS)
+
 lab-backup:
 	uv run msptools routeros-backup -i $(INVENTORY) $(SSH_OPTS) \
 		--repo $(ARTIFACTS)/router-configs --show-diff
@@ -62,7 +68,7 @@ lab-drill:
 	uv run msptools dr-drill -i $(INVENTORY) $(SSH_OPTS) --key $(SECRETS)/id_ed25519 \
 		--primary sitea-db1 --replica sitea-db2 --report-dir $(ARTIFACTS)
 
-lab-all: lab-up lab-configure lab-idempotency lab-test lab-backup lab-drill
+lab-all: lab-up lab-configure lab-idempotency lab-test lab-monitoring lab-backup lab-drill
 
 lab-down:
 	$(CLAB) destroy --topo $(TOPOLOGY) --cleanup

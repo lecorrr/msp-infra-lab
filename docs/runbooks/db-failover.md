@@ -1,6 +1,6 @@
 # Database failover and replica rebuild
 
-Alert: `PostgresReplicationLag`. Practised by `make lab-drill`.
+Alerts: `PostgresDown`, `PostgresReplicationLag`. Practised by `make lab-drill`.
 
 ## Primary lost
 

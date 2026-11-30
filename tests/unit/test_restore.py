@@ -4,6 +4,7 @@ import json
 from typing import Any
 
 import pytest
+import yaml
 from helpers import ROOT, FakeRunner, fail, ok
 
 from msptools import restore
@@ -149,3 +150,11 @@ def test_count_output_that_does_not_add_up_is_refused(output: str) -> None:
 def test_count_output_with_a_pipe_in_a_table_name() -> None:
     counts = {'public."a|b"': 2, "public.t": 3}
     assert restore.parse_counts(f"{json.dumps(counts)}|2|5\n") == counts
+
+
+def test_paths_match_the_backup_role() -> None:
+    defaults = yaml.safe_load(
+        (ROOT / "ansible/roles/pg_backup/defaults/main.yml").read_text("utf-8")
+    )
+    assert defaults["pg_backup_restore_report"] == restore.REPORT_PATH
+    assert defaults["pg_backup_count_sql"] == restore.COUNT_SQL_PATH

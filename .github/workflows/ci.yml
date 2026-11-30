@@ -91,6 +91,18 @@ jobs:
         timeout-minutes: 10
         run: make lab-monitoring
 
+      # Everything runs at this point, so this is what the README's requirements are based on.
+      - name: Memory and disk the running lab needs
+        run: |
+          {
+            echo '### Lab resource use'
+            echo '```'
+            free -m
+            df -h /
+            docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}'
+            echo '```'
+          } | tee lab/artifacts/resources.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Router configuration backup
         timeout-minutes: 5
         run: make lab-backup

@@ -15,10 +15,10 @@ RUN apt-get update \
         systemd-udevd-control.socket getty.target console-getty.service \
         systemd-firstboot.service systemd-networkd-wait-online.service
 
-COPY msp-firstboot.service /etc/systemd/system/msp-firstboot.service
+COPY msp-sysfs-ro.service msp-firstboot.service /etc/systemd/system/
 COPY msp-firstboot /usr/local/sbin/msp-firstboot
 RUN chmod 0755 /usr/local/sbin/msp-firstboot \
-    && systemctl enable msp-firstboot.service ssh.service
+    && systemctl enable msp-sysfs-ro.service msp-firstboot.service ssh.service
 
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]

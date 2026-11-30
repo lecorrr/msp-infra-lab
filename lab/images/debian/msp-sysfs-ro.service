@@ -1,0 +1,16 @@
+[Unit]
+Description=Read-only /sys, as systemd expects inside a container
+# Containerlab runs these containers privileged, which leaves /sys writable. systemd-networkd
+# then waits for udev to initialise every link, and udev does not run in a container, so the
+# data interfaces would never be configured.
+DefaultDependencies=no
+Before=sysinit.target systemd-networkd.service
+ConditionPathIsReadWrite=/sys
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/mount -o remount,bind,ro /sys
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

@@ -39,3 +39,41 @@
     slot_type: physical
   become: true
   become_user: postgres
+
+- name: Is the sample client data there?
+  community.postgresql.postgresql_query:
+    login_db: "{{ app_database }}"
+    query: select to_regclass('public.orders') is not null as present
+  register: postgresql_sample
+  changed_when: false
+  become: true
+  become_user: postgres
+  when: postgresql_sample_data | bool
+
+# Fixed rows, not random ones, so every lab has the same counts to compare after a restore.
+- name: Sample client data (lab only)
+  community.postgresql.postgresql_query:
+    login_db: "{{ app_database }}"
+    query: |
+      DO $$
+      BEGIN
+        CREATE TABLE customers (
+          id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+          name text NOT NULL,
+          created_at timestamptz NOT NULL DEFAULT now()
+        );
+        CREATE TABLE orders (
+          id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+          customer_id bigint NOT NULL REFERENCES customers (id),
+          total numeric(12, 2) NOT NULL CHECK (total >= 0),
+          placed_at timestamptz NOT NULL DEFAULT now()
+        );
+        INSERT INTO customers (name) SELECT 'Customer ' || g FROM generate_series(1, 200) AS g;
+        INSERT INTO orders (customer_id, total)
+          SELECT 1 + g % 200, (g % 97) * 3.5 FROM generate_series(1, 1000) AS g;
+        ALTER TABLE customers OWNER TO app;
+        ALTER TABLE orders OWNER TO app;
+      END $$;
+  become: true
+  become_user: postgres
+  when: postgresql_sample_data | bool and not postgresql_sample.query_result[0].present

@@ -61,6 +61,10 @@ Every row is a check in `tests/network/matrix.yml`.
 - **Backups from the replica, pulled to HQ.** The primary carries no backup load, backups
   leave the client site, and each run publishes its result for the `BackupStale` and
   `BackupFailed` alerts.
+- **A backup counts once it has been restored.** Every week the backup server restores the
+  newest dump into a throwaway PostgreSQL server that exists only for that run; CI does the
+  same with a fresh backup and compares every table with the source. Roles and grants are code
+  in the `postgresql` role, so the dump carries data only.
 - **Alerts that can fire.** Every rule has a `promtool` unit test, and the lab check fails when
   a rule reads a series that does not exist, which is how an alert usually goes silent for
   good. `PostgresDown` watches `pg_up`, because the exporter keeps answering when the

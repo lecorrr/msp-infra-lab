@@ -30,7 +30,16 @@ write_metrics() {
     chmod 0644 "$tmp"
     mv "$tmp" "$metrics"
 }
-trap 'rm -f "$target.partial"; write_metrics 0' ERR
+
+# Every way out that is not success, an explicit exit included, records a failed run.
+finish() {
+    local status=$?
+    if [ "$status" -ne 0 ]; then
+        rm -f "$target.partial"
+        write_metrics 0
+    fi
+}
+trap finish EXIT
 
 pg_dump --host={{ pg_backup_source_ip }} --username=backup --no-password \
     --format=custom --file="$target.partial" {{ app_database }}
@@ -42,6 +51,8 @@ if [ "$size" -eq 0 ]; then
 fi
 mv "$target.partial" "$target"
 
-ls -1t "$dir"/*.dump | tail -n +$((keep + 1)) | xargs -r rm -f --
+# Newest first; everything after the first $keep goes.
+find "$dir" -maxdepth 1 -name '*.dump' -printf '%T@ %p\n' | sort -rn | tail -n +$((keep + 1)) \
+    | cut -d' ' -f2- | xargs -r -d '\n' rm -f --
 write_metrics 1 "$size"
 echo "backup ok: $target ($size bytes)"

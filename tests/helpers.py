@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import TracebackType
-from typing import Self
+from typing import Any, Self
 
+import jinja2
 import pytest
 
 from msptools.ssh import CommandResult
@@ -15,6 +17,16 @@ ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
 
 Handler = Callable[[str], CommandResult]
+
+
+def render_role_template(path: Path, values: Mapping[str, Any]) -> str:
+    """Render an Ansible role template, with the Ansible filters these templates use."""
+    # the templates render shell scripts and YAML, not HTML, so there is nothing to escape
+    env = jinja2.Environment(  # noqa: S701
+        undefined=jinja2.StrictUndefined, keep_trailing_newline=True
+    )
+    env.filters["quote"] = shlex.quote
+    return env.from_string(path.read_text(encoding="utf-8")).render(**values)
 
 
 def required_tool(name: str, purpose: str) -> str:

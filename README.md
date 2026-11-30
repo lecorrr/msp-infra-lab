@@ -41,7 +41,7 @@ flowchart LR
 | Linux | nftables host firewalls, SSH hardening, chrony, node_exporter, systemd units; Debian 13 |
 | Services | HAProxy with health checks in front of two Nginx nodes; PostgreSQL 17 primary and streaming replica |
 | Monitoring | Prometheus over the tunnels: node, HAProxy, PostgreSQL, SNMP from routers, ICMP and HTTP probes; alert rules linked to runbooks and unit-tested with `promtool`; Grafana dashboard |
-| Backup and DR | Nightly `pg_dump` from the replica to HQ with verification, retention and a staleness alert; scripted failover drill that measures RTO and RPO |
+| Backup and DR | Nightly `pg_dump` from the replica to HQ with retention and staleness alerts; a weekly restore test into a throwaway PostgreSQL server, which CI also runs and compares table by table with the source; scripted failover drill that measures RTO and RPO |
 | Config management | RouterOS exports versioned in git with drift reports (`msptools routeros-backup`) |
 | Verification | 35 allow/deny checks run from inside the network (`tests/network/matrix.yml`); a second Ansible run must change nothing; the live monitoring must show every target up, every alert rule reading real series and nothing firing (`msptools monitoring-check`) |
 
@@ -58,7 +58,7 @@ make lab-down
 ```
 
 The steps of `lab-all` can be run one at a time (`lab-up`, `lab-configure`, `lab-idempotency`,
-`lab-test`, `lab-monitoring`, `lab-backup`, `lab-drill`). Reports land in `lab/artifacts/`. Grafana is on
+`lab-test`, `lab-monitoring`, `lab-backup`, `lab-restore`, `lab-drill`). Reports land in `lab/artifacts/`. Grafana is on
 `http://172.30.30.12:3000` (user `admin`, password in `lab/.secrets/grafana_admin`).
 
 ## Development
@@ -69,7 +69,8 @@ make check         # ruff, yamllint, shellcheck, mypy --strict, pytest (coverage
 
 The tests run the PHP scripts that `msptools` sends to OPNsense against stand-ins for its
 includes, so they need `php` (8.1+) on the machine; the alert rule tests need `promtool` (from
-the `prometheus` package).
+the `prometheus` package), and the backup script tests run against a throwaway PostgreSQL
+server, so they need its binaries (`postgresql`).
 
 | Path | Contents |
 |---|---|

@@ -10,7 +10,7 @@ INVENTORY := ansible/inventory/lab/hosts.yml
 SSH_OPTS := --known-hosts $(SECRETS)/known_hosts --accept-new-host-keys
 
 .PHONY: install check lint types test ansible-lint lab-images lab-up lab-configure \
-        lab-idempotency lab-test lab-monitoring lab-backup lab-drill lab-all lab-down
+        lab-idempotency lab-test lab-monitoring lab-backup lab-restore lab-drill lab-all lab-down
 
 install:
 	uv sync --locked
@@ -64,11 +64,17 @@ lab-backup:
 	uv run msptools routeros-backup -i $(INVENTORY) $(SSH_OPTS) \
 		--repo $(ARTIFACTS)/router-configs --show-diff
 
+# A backup now, restored into a throwaway server, every table compared with the source.
+lab-restore:
+	uv run msptools restore-check -i $(INVENTORY) $(SSH_OPTS) --key $(SECRETS)/id_ed25519 \
+		--backup-host hq-backup --source sitea-db2 --fresh-backup --report-dir $(ARTIFACTS)
+
 lab-drill:
 	uv run msptools dr-drill -i $(INVENTORY) $(SSH_OPTS) --key $(SECRETS)/id_ed25519 \
 		--primary sitea-db1 --replica sitea-db2 --report-dir $(ARTIFACTS)
 
-lab-all: lab-up lab-configure lab-idempotency lab-test lab-monitoring lab-backup lab-drill
+lab-all: lab-up lab-configure lab-idempotency lab-test lab-monitoring lab-backup \
+        lab-restore lab-drill
 
 lab-down:
 	$(CLAB) destroy --topo $(TOPOLOGY) --cleanup

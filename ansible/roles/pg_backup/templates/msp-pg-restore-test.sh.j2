@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Managed by Ansible (pg_backup). Restores the newest dump into a throwaway PostgreSQL server,
+# counts the rows that came back and records the result, so a backup is known to restore
+# before the day it is needed. The server lives only as long as this script.
+set -euo pipefail
+
+dir={{ pg_backup_dir | quote }}
+bin=/usr/lib/postgresql/{{ pg_backup_server_version }}/bin
+metrics={{ pg_backup_textfile_dir | quote }}/msp_restore_test.prom
+report={{ pg_backup_restore_report | quote }}
+database={{ app_database | quote }}
+# The server runs as postgres. Tests run the whole script as an unprivileged user and set
+# MSP_AS_POSTGRES to an empty string.
+read -r -a as_postgres <<< "${MSP_AS_POSTGRES-runuser -u postgres --}"
+started=$(date +%s)
+work=""
+
+write_metrics() {
+    local ok=$1 tables=${2:-0} rows=${3:-0} seconds=${4:-0}
+    local tmp
+    tmp=$(mktemp "$metrics.XXXX")
+    {
+        echo "# HELP msp_restore_test_last_run_success 1 if the last restore test succeeded."
+        echo "# TYPE msp_restore_test_last_run_success gauge"
+        echo "msp_restore_test_last_run_success{database=\"$database\"} $ok"
+        if [ "$ok" = 1 ]; then
+            echo "# HELP msp_restore_test_last_success_timestamp_seconds Time of the last good restore test."
+            echo "# TYPE msp_restore_test_last_success_timestamp_seconds gauge"
+            echo "msp_restore_test_last_success_timestamp_seconds{database=\"$database\"} $(date +%s)"
+            echo "# HELP msp_restore_test_duration_seconds How long the last restore took."
+            echo "# TYPE msp_restore_test_duration_seconds gauge"
+            echo "msp_restore_test_duration_seconds{database=\"$database\"} $seconds"
+            echo "# HELP msp_restore_test_tables Tables in the last restored dump."
+            echo "# TYPE msp_restore_test_tables gauge"
+            echo "msp_restore_test_tables{database=\"$database\"} $tables"
+            echo "# HELP msp_restore_test_rows Rows in the last restored dump."
+            echo "# TYPE msp_restore_test_rows gauge"
+            echo "msp_restore_test_rows{database=\"$database\"} $rows"
+        fi
+    } > "$tmp"
+    chmod 0644 "$tmp"
+    mv "$tmp" "$metrics"
+}
+
+finish() {
+    local status=$?
+    if [ -n "$work" ]; then
+        "${as_postgres[@]}" "$bin/pg_ctl" -D "$work/data" -m immediate stop > /dev/null 2>&1 || true
+        "${as_postgres[@]}" rm -rf "$work"
+    fi
+    if [ "$status" -ne 0 ]; then
+        write_metrics 0
+    fi
+}
+trap finish EXIT
+
+dump=$(find "$dir" -maxdepth 1 -name '*.dump' -printf '%T@ %p\n' | sort -n | tail -n 1 | cut -d' ' -f2-)
+if [ -z "$dump" ]; then
+    echo "no dump to restore in $dir" >&2
+    exit 1
+fi
+
+work=$("${as_postgres[@]}" mktemp -d "${TMPDIR:-/var/tmp}/msp-restore.XXXXXX")
+"${as_postgres[@]}" dd of="$work/restore.dump" status=none < "$dump"
+"${as_postgres[@]}" "$bin/initdb" -D "$work/data" -A trust -U postgres --no-sync > /dev/null
+"${as_postgres[@]}" "$bin/pg_ctl" -D "$work/data" -l "$work/server.log" -w \
+    -o "-c listen_addresses='' -k $work" start > /dev/null
+"${as_postgres[@]}" "$bin/createdb" -h "$work" -U postgres restored
+"${as_postgres[@]}" "$bin/pg_restore" -h "$work" -U postgres -d restored \
+    --no-owner --no-privileges --exit-on-error "$work/restore.dump"
+
+# Rows per table as "json|tables|rows"; msptools restore-check counts the source the same way.
+counts=$("${as_postgres[@]}" "$bin/psql" -h "$work" -U postgres -d restored -XAtq \
+    -v ON_ERROR_STOP=1 -F '|' -f {{ pg_backup_count_sql | quote }})
+IFS='|' read -r tables_json tables rows <<< "$counts"
+seconds=$(( $(date +%s) - started ))
+
+mkdir -p "$(dirname "$report")"
+printf '{"dump": "%s", "dump_bytes": %s, "restore_seconds": %s, "tables": %s, "finished_at": "%s"}\n' \
+    "$(basename "$dump")" "$(stat -c %s "$dump")" "$seconds" "$tables_json" \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$report.tmp"
+mv "$report.tmp" "$report"
+write_metrics 1 "$tables" "$rows" "$seconds"
+echo "restore test ok: $(basename "$dump"), $tables tables, $rows rows in ${seconds}s"

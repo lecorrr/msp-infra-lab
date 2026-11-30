@@ -1,0 +1,11 @@
+# Managed by Ansible (pg_backup)
+[Unit]
+Description=Weekly restore test of the {{ app_database }} backups
+
+[Timer]
+OnCalendar={{ pg_backup_restore_schedule }}
+RandomizedDelaySec=30m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

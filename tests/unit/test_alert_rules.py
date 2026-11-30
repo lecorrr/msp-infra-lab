@@ -7,9 +7,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-import jinja2
 import yaml
-from helpers import ROOT, required_tool
+from helpers import ROOT, render_role_template, required_tool
 
 TEMPLATE = ROOT / "ansible" / "roles" / "monitoring" / "templates" / "alerts.yml.j2"
 RULE_TESTS = ROOT / "tests" / "alerts" / "msp-alerts.test.yml"
@@ -19,12 +18,7 @@ ALL_VARS = ROOT / "ansible" / "inventory" / "lab" / "group_vars" / "all.yml"
 
 def _render_rules() -> str:
     lab: dict[str, Any] = yaml.safe_load(ALL_VARS.read_text(encoding="utf-8"))
-    # the template renders YAML for Prometheus, not HTML, so there is nothing to escape
-    env = jinja2.Environment(  # noqa: S701
-        undefined=jinja2.StrictUndefined, keep_trailing_newline=True
-    )
-    template = env.from_string(TEMPLATE.read_text(encoding="utf-8"))
-    return template.render(app_backends=lab["app_backends"])
+    return render_role_template(TEMPLATE, {"app_backends": lab["app_backends"]})
 
 
 def _rule_names() -> set[str]:

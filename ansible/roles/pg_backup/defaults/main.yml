@@ -5,3 +5,8 @@ pg_backup_schedule: "*-*-* 02:15:00"
 pg_backup_source_ip: "{{ hostvars[app_db_replica].linux_interfaces[0].address.split('/')[0] }}"
 pg_backup_password: "{{ lookup('ansible.builtin.password', lab_secrets_dir + '/pg_backup', length=24, chars=['ascii_letters', 'digits']) }}"
 pg_backup_textfile_dir: /var/lib/prometheus/node-exporter
+# The restore test needs the server binaries of the source's major version, but no cluster.
+pg_backup_server_version: "{{ hostvars[app_db_primary].postgresql_version }}"
+pg_backup_restore_schedule: "Sun *-*-* 04:30:00"
+pg_backup_restore_report: /var/lib/msp-pg-backup/restore-test.json
+pg_backup_count_sql: /usr/local/share/msp-pg-backup/table-counts.sql

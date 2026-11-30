@@ -201,6 +201,42 @@ tests:
               summary: The last backup run of appdb failed
               runbook: docs/runbooks/backup-failed.md
 
+  - name: a backup that does not restore pages at once
+    interval: 1m
+    input_series:
+      - series: 'msp_restore_test_last_run_success{job="node", instance="10.10.10.20:9100", host="hq-backup", site="hq", database="appdb"}'
+        values: '1 0'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: RestoreTestFailed
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: RestoreTestFailed
+        exp_alerts:
+          - exp_labels: {severity: critical, job: node, instance: "10.10.10.20:9100", host: hq-backup, site: hq, database: appdb}
+            exp_annotations:
+              summary: The newest backup of appdb did not restore
+              runbook: docs/runbooks/backup-failed.md
+
+  - name: restore tests that stopped happening
+    interval: 5m
+    input_series:
+      - series: 'msp_restore_test_last_success_timestamp_seconds{host="hq-backup", database="appdb"}'
+        values: '-700000x20'
+      - series: 'msp_restore_test_last_success_timestamp_seconds{host="hq-backup", database="fresh"}'
+        values: '0+300x20'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: RestoreTestStale
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: RestoreTestStale
+        exp_alerts:
+          - exp_labels: {severity: warning, host: hq-backup, database: appdb}
+            exp_annotations:
+              summary: No successful restore test of appdb for over 8 days
+              runbook: docs/runbooks/backup-failed.md
+
   - name: a router port that goes down, not one disabled on purpose
     interval: 15s
     input_series:

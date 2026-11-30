@@ -23,11 +23,12 @@ jobs:
         with:
           python-version: "3.13"
       - run: uv sync --locked
-      # php runs the scripts sent to OPNsense, promtool the alert rule tests
+      # php runs the scripts sent to OPNsense, promtool the alert rule tests and the PostgreSQL
+      # binaries the backup scripts
       - name: Tools for the tests
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends php-cli prometheus
+          sudo apt-get install -y -q --no-install-recommends php-cli prometheus postgresql
       - run: make check
 
   lab:
@@ -93,6 +94,10 @@ jobs:
       - name: Router configuration backup
         timeout-minutes: 5
         run: make lab-backup
+
+      - name: Backup restores and matches the source
+        timeout-minutes: 10
+        run: make lab-restore
 
       - name: Database failover drill
         timeout-minutes: 10

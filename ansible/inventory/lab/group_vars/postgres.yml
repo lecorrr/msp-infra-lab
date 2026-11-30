@@ -1,5 +1,7 @@
 ---
 postgresql_version: 17
+# Stand-in for the client's data; the restore test compares these rows with the source.
+postgresql_sample_data: true
 linux_firewall_allow:
   - {port: 5432, sources: [10.20.20.31, 10.20.20.32], comment: replication between nodes}
   - {port: 5432, sources: ["{{ msp_backup_ip }}"], comment: backups from HQ}

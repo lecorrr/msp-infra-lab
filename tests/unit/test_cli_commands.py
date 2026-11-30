@@ -336,3 +336,42 @@ def test_monitoring_check_failures(
     assert "alert BackupFailed firing (database=appdb)" in capsys.readouterr().err
     missing = [*args[:-4], "--grafana-password-file", str(tmp_path / "none")]
     assert cli.main(missing) == cli.EXIT_USAGE
+
+
+def test_restore_check_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    counts = '{"public.orders": 1000}|1|1000\n'
+    report = json.dumps(
+        {"dump": "appdb-1.dump", "dump_bytes": 1, "restore_seconds": 1, "tables": {}}
+    )
+
+    def backup(command: str) -> CommandResult:
+        if command.startswith("sudo -n cat"):
+            return ok(command, report.replace('"tables": {}', '"tables": {"public.orders": 1000}'))
+        return ok(command, "select 1;" if command.startswith("cat ") else "")
+
+    hosts = {
+        "172.30.30.13": FakeRunner(backup),
+        "172.30.30.27": FakeRunner(lambda c: ok(c, counts)),
+    }
+    _use_runners(monkeypatch, lambda t: hosts[t.address])
+    args = [
+        "restore-check",
+        *_ssh_args(tmp_path),
+        "--key",
+        str(tmp_path / "k"),
+        "--backup-host",
+        "hq-backup",
+        "--source",
+        "sitea-db2",
+        "--fresh-backup",
+        "--report-dir",
+        str(tmp_path / "out"),
+    ]
+
+    assert cli.main(args) == cli.EXIT_OK
+    result = json.loads((tmp_path / "out" / "restore-test.json").read_text(encoding="utf-8"))
+    assert result["passed"] is True
+    assert hosts["172.30.30.13"].commands[0] == "sudo -n systemctl start msp-pg-backup.service"
+
+    counts = '{"public.orders": 999}|1|999\n'
+    assert cli.main(args) == cli.EXIT_FAILED

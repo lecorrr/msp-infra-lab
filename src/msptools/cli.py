@@ -7,8 +7,9 @@ import os
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from msptools import monitoring, opnsense, reachability, routeros_backup, wgkeys
+from msptools import monitoring, opnsense, reachability, restore, routeros_backup, wgkeys
 from msptools.drill import Drill, DrillSettings
 from msptools.errors import ConfigError, MspToolsError
 from msptools.inventory import Host, load_inventory
@@ -174,6 +175,21 @@ def _cmd_monitoring_check(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_restore_check(args: argparse.Namespace) -> int:
+    inventory = load_inventory(args.inventory)
+    factory = _factory(args)
+    with (
+        factory(_linux_target(inventory.host(args.backup_host), args)) as backup,
+        factory(_linux_target(inventory.host(args.source), args)) as source,
+    ):
+        check = restore.RestoreCheck(backup, source, args.database)
+        report = check.run(fresh_backup=args.fresh_backup)
+    markdown = report.to_markdown()
+    print(markdown)
+    _write_report(args.report_dir, "restore-test", markdown, report.to_json())
+    return EXIT_OK if report.passed else EXIT_FAILED
+
+
 COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "wg-key": _cmd_wg_key,
     "routeros-backup": _cmd_routeros_backup,
@@ -183,6 +199,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "reachability": _cmd_reachability,
     "dr-drill": _cmd_dr_drill,
     "monitoring-check": _cmd_monitoring_check,
+    "restore-check": _cmd_restore_check,
 }
 
 
@@ -200,12 +217,11 @@ def _ssh_options() -> argparse.ArgumentParser:
     return common
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="msptools", description="MSP lab operations tooling")
-    parser.add_argument("-v", "--verbose", action="count", default=0)
-    sub = parser.add_subparsers(dest="command", required=True)
-    ssh = _ssh_options()
+if TYPE_CHECKING:
+    Subparsers = argparse._SubParsersAction[argparse.ArgumentParser]
 
+
+def _add_device_commands(sub: Subparsers, ssh: argparse.ArgumentParser) -> None:
     wg = sub.add_parser("wg-key", help="create WireGuard key pairs once, print public keys")
     wg.add_argument("--dir", type=Path, required=True)
     wg.add_argument("names", nargs="+")
@@ -242,17 +258,11 @@ def build_parser() -> argparse.ArgumentParser:
     boot.add_argument("--out", type=Path, required=True, help="where to write the key JSON")
     boot.add_argument("--force", action="store_true", help="create a new key even if --out exists")
 
+
+def _add_check_commands(sub: Subparsers, ssh: argparse.ArgumentParser) -> None:
     reach = sub.add_parser("reachability", parents=[ssh], help="verify the network policy matrix")
     reach.add_argument("--matrix", type=Path, required=True)
     reach.add_argument("--key", type=Path, required=True, help="SSH private key for the hosts")
-
-    drill = sub.add_parser("dr-drill", parents=[ssh], help="PostgreSQL failover drill")
-    drill.add_argument("--primary", required=True)
-    drill.add_argument("--replica", required=True)
-    drill.add_argument("--database", default="appdb")
-    drill.add_argument("--cluster", default="17/main")
-    drill.add_argument("--key", type=Path, required=True)
-    drill.add_argument("--report-dir", type=Path)
 
     mon = sub.add_parser(
         "monitoring-check", help="check that Prometheus, Alertmanager and Grafana are healthy"
@@ -263,6 +273,36 @@ def build_parser() -> argparse.ArgumentParser:
     mon.add_argument("--grafana-password-file", type=Path, help="Grafana admin password")
     mon.add_argument("--timeout", type=float, default=300.0, help="seconds to wait for health")
     mon.add_argument("--report-dir", type=Path)
+
+    rst = sub.add_parser(
+        "restore-check", parents=[ssh], help="restore the newest backup and compare with the source"
+    )
+    rst.add_argument("--backup-host", required=True, help="backup server in the inventory")
+    rst.add_argument("--source", required=True, help="database host the backups are taken from")
+    rst.add_argument("--database", default="appdb")
+    rst.add_argument("--fresh-backup", action="store_true", help="take a backup first")
+    rst.add_argument("--key", type=Path, required=True)
+    rst.add_argument("--report-dir", type=Path)
+
+
+def _add_drill_commands(sub: Subparsers, ssh: argparse.ArgumentParser) -> None:
+    drill = sub.add_parser("dr-drill", parents=[ssh], help="PostgreSQL failover drill")
+    drill.add_argument("--primary", required=True)
+    drill.add_argument("--replica", required=True)
+    drill.add_argument("--database", default="appdb")
+    drill.add_argument("--cluster", default="17/main")
+    drill.add_argument("--key", type=Path, required=True)
+    drill.add_argument("--report-dir", type=Path)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="msptools", description="MSP lab operations tooling")
+    parser.add_argument("-v", "--verbose", action="count", default=0)
+    sub = parser.add_subparsers(dest="command", required=True)
+    ssh = _ssh_options()
+    _add_device_commands(sub, ssh)
+    _add_check_commands(sub, ssh)
+    _add_drill_commands(sub, ssh)
     return parser
 
 

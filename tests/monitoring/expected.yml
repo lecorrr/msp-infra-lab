@@ -14,4 +14,6 @@ alerts:
   PostgresReplicationLag: ['pg_replication_lag_seconds{job="postgres"}']
   BackupStale: [msp_backup_last_success_timestamp_seconds]
   BackupFailed: [msp_backup_last_run_success]
+  RestoreTestFailed: [msp_restore_test_last_run_success]
+  RestoreTestStale: [msp_restore_test_last_success_timestamp_seconds]
   RouterInterfaceDown: ['ifOperStatus{job="snmp"}', 'ifAdminStatus{job="snmp"}']

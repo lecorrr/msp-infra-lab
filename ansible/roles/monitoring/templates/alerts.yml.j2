@@ -87,6 +87,21 @@ groups:
           summary: "The last backup run of {{ $labels.database }} failed"
           runbook: docs/runbooks/backup-failed.md
 
+      - alert: RestoreTestFailed
+        expr: msp_restore_test_last_run_success == 0
+        labels: {severity: critical}
+        annotations:
+          summary: "The newest backup of {{ $labels.database }} did not restore"
+          runbook: docs/runbooks/backup-failed.md
+
+      - alert: RestoreTestStale
+        expr: time() - msp_restore_test_last_success_timestamp_seconds > 8 * 86400
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "No successful restore test of {{ $labels.database }} for over 8 days"
+          runbook: docs/runbooks/backup-failed.md
+
       - alert: RouterInterfaceDown
         expr: ifOperStatus{job="snmp"} != 1 and ifAdminStatus{job="snmp"} == 1
         for: 2m

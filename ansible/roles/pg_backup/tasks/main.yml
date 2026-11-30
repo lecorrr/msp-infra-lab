@@ -1,7 +1,19 @@
 ---
-- name: PostgreSQL client tools
+- name: PostgreSQL client tools and the packaging scripts
   ansible.builtin.apt:
-    name: postgresql-client
+    name: [postgresql-client, postgresql-common]
+    state: present
+
+# The restore test starts its own throwaway server; nothing else here runs PostgreSQL.
+- name: Installing server binaries must not create and start a cluster
+  ansible.builtin.lineinfile:
+    path: /etc/postgresql-common/createcluster.conf
+    regexp: '^#?\s*create_main_cluster\s*='
+    line: create_main_cluster = false
+
+- name: Server binaries for the restore test
+  ansible.builtin.apt:
+    name: "postgresql-{{ pg_backup_server_version }}"
     state: present
 
 - name: Backup directory
@@ -21,27 +33,51 @@
     mode: "0600"
   no_log: true
 
-- name: Backup script
+- name: Backup and restore test scripts
   ansible.builtin.template:
-    src: msp-pg-backup.sh.j2
-    dest: /usr/local/sbin/msp-pg-backup
+    src: "{{ item }}.sh.j2"
+    dest: "/usr/local/sbin/{{ item }}"
     mode: "0755"
     validate: bash -n %s
+  loop: [msp-pg-backup, msp-pg-restore-test]
 
-- name: Systemd service and timer
+- name: Directory for the row count query
+  ansible.builtin.file:
+    path: "{{ pg_backup_count_sql | dirname }}"
+    state: directory
+    mode: "0755"
+
+- name: Row count query shared by the restore test and msptools restore-check
+  ansible.builtin.copy:
+    src: table-counts.sql
+    dest: "{{ pg_backup_count_sql }}"
+    mode: "0644"
+
+- name: Directory for the restore test result
+  ansible.builtin.file:
+    path: "{{ pg_backup_restore_report | dirname }}"
+    state: directory
+    mode: "0755"
+
+- name: Systemd services and timers
   ansible.builtin.template:
     src: "{{ item }}.j2"
     dest: "/etc/systemd/system/{{ item }}"
     mode: "0644"
-  loop: [msp-pg-backup.service, msp-pg-backup.timer]
+  loop:
+    - msp-pg-backup.service
+    - msp-pg-backup.timer
+    - msp-pg-restore-test.service
+    - msp-pg-restore-test.timer
   register: pg_backup_units
 
-- name: Enable the timer
+- name: Enable the timers
   ansible.builtin.systemd_service:
-    name: msp-pg-backup.timer
+    name: "{{ item }}"
     enabled: true
     state: started
     daemon_reload: "{{ pg_backup_units.changed }}"
+  loop: [msp-pg-backup.timer, msp-pg-restore-test.timer]
 
 - name: Is there a backup yet?
   ansible.builtin.find:
@@ -54,4 +90,16 @@
     name: msp-pg-backup.service
     state: started
   when: pg_backup_existing.matched == 0
+  changed_when: true
+
+- name: Is there a restore test result yet?
+  ansible.builtin.stat:
+    path: "{{ pg_backup_restore_report }}"
+  register: pg_backup_restore_result
+
+- name: Test-restore the first backup now so monitoring has a baseline
+  ansible.builtin.systemd_service:
+    name: msp-pg-restore-test.service
+    state: started
+  when: not pg_backup_restore_result.stat.exists
   changed_when: true

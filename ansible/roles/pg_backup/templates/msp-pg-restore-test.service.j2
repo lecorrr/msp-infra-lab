@@ -1,0 +1,9 @@
+# Managed by Ansible (pg_backup)
+[Unit]
+Description=Restore test of the newest {{ app_database }} backup
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/msp-pg-restore-test
+Nice=10
+IOSchedulingClass=idle

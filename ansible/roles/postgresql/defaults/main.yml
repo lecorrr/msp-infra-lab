@@ -10,3 +10,5 @@ postgresql_replica_ip: "{{ hostvars[app_db_replica].linux_interfaces[0].address.
 postgresql_slot: "{{ app_db_replica | replace('-', '_') }}"
 postgresql_replicator_password: "{{ lookup('ansible.builtin.password', lab_secrets_dir + '/pg_replicator', length=24, chars=['ascii_letters', 'digits']) }}"
 postgresql_backup_password: "{{ lookup('ansible.builtin.password', lab_secrets_dir + '/pg_backup', length=24, chars=['ascii_letters', 'digits']) }}"
+# Lab only: a small client schema, so backups, restores and the drill carry real rows.
+postgresql_sample_data: false

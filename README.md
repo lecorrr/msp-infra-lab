@@ -63,8 +63,11 @@ Every run uploads its reports as the `lab-reports` artifact. From
 ## Running the lab
 
 Needs a Linux host with KVM, Docker, [containerlab](https://containerlab.dev) 0.83+,
-[uv](https://docs.astral.sh/uv/) and `qemu-utils`. The running lab uses about 4 GB of RAM, half
-of it the OPNsense VM; CI records memory and disk use in each run's job summary.
+[uv](https://docs.astral.sh/uv/) and `qemu-utils`, about 4 GB of free RAM (half of it for the
+OPNsense VM) and 20 GB of free disk. Measured in CI, building and running the lab takes 19 GB:
+6 GB of images, 5.7 GB for the 13 containers, 6.6 GB of Docker build cache, which
+`docker builder prune` frees once the images exist, and 0.5 GB of downloads. Each run's job
+summary shows the current figures.
 
 ```bash
 make install       # Python tools, Ansible and linters from uv.lock
